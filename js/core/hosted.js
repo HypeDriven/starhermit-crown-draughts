@@ -70,14 +70,25 @@ export class HostedSessionClient extends Emitter {
     this.joinCode = info.joinCode || null;
     this.hostName = info.hostName || null;
     this.ruleset = info.ruleset || 'duel';
+    this.clockMs = info.clockMs || null;
     this.turnDeadlineMs = info.turnDeadlineMs || null;
     this.players = info.players || [];
     this.state = null;
     this.phase = 'lobby';
     this.chatLog = [];
     this.result = null;
+    this.ratedMatch = false;
+    this.correspondence = false;
+    this.replies = [];
+    this.repliesPly = -1;
+    this.eventKind = info.event === 'arena' || info.event === 'simul' ? info.event : null;
+    this.event = null;
+    this.eventBoard = null;
+    this._eventTables = new Map();
     this.sessionId = null;
     this.deadlineAt = null;
+    this.clocks = null;
+    this.clockAt = null;
     this.config = { mode: 'hosted', ruleset: this.ruleset, constraints: {}, players: [] };
     this._room = null;             // the room's socket (lobby roster)
     this._game = null;             // the bound session's game socket
@@ -89,13 +100,20 @@ export class HostedSessionClient extends Emitter {
 
   get isHost() { return this._host; }
 
+  static forSession(platform, sessionId) {
+    const client = new HostedSessionClient(platform, { roomId: null });
+    client._pendingSession = sessionId;
+    return client;
+  }
+
   /** Host: create a room and (when listed) open it for quick-join. */
-  static async create(platform, { ruleset, name, listed, clockMs, turnDeadlineMs = null }) {
+  static async create(platform, { ruleset, name, listed, clockMs, turnDeadlineMs = null, event = null, minutes = 10, seats = 4 }) {
     const def = RULESETS[ruleset] || RULESETS.duel;
     const res = await platform.createRoom({
       teamCount: 1,
-      seatsPerTeam: def.playerCount,
-      metadata: { game: platform.slug, ruleset: def.id, listed: !!listed, clockMs: clockMs ?? null, turnDeadlineMs, hostName: name },
+      seatsPerTeam: event ? seats : def.playerCount,
+      metadata: { game: platform.slug, ruleset: def.id, listed: !!listed, clockMs: clockMs ?? null, turnDeadlineMs, hostName: name,
+        ...(event ? { event, minutes } : {}) },
       aiPlayers: [],
     });
     if (!res.ok) return { ok: false, error: res.error };
@@ -109,7 +127,9 @@ export class HostedSessionClient extends Emitter {
       joinCode: res.data?.joinCode || res.data?.code || null,
       hostName: name,
       ruleset: def.id,
+      clockMs,
       turnDeadlineMs,
+      event,
       players: [{ seat: 0, name, connected: true, rating: '—' }],
     });
     return { ok: true, client };
@@ -141,7 +161,10 @@ export class HostedSessionClient extends Emitter {
       seat: typeof res.data?.seat === 'number' ? res.data.seat : 1,
       hostName: meta.hostName || null,
       ruleset: RULESETS[meta.ruleset] ? meta.ruleset : 'duel',
+      clockMs: meta.clockMs || null,
       turnDeadlineMs: meta.turnDeadlineMs || null,
+      host: res.data?.host === true,
+      event: meta.event,
       players: [],
     });
     client._guestName = name || null;
@@ -177,6 +200,10 @@ export class HostedSessionClient extends Emitter {
   }
 
   connect() {
+    if (!this.roomId) {
+      if (this._pendingSession) this._bindSession(this._pendingSession);
+      return;
+    }
     if (this._room) return;
     this._room = this.platform.openRoomSocket(this.roomId, {
       onOpen: () => {},
@@ -200,7 +227,7 @@ export class HostedSessionClient extends Emitter {
     this._room?.close();
     this._room = null;
     // Leaving a round in play forfeits it (the script sees the seat left).
-    this.platform.leaveRoom(this.roomId).catch(() => {});
+    if (this.roomId) this.platform.leaveRoom(this.roomId).catch(() => {});
   }
 
   _onRoster(control) {
@@ -236,19 +263,60 @@ export class HostedSessionClient extends Emitter {
       onOpen: () => {
         this._resync = !!this.state;
         this._game?.send({ type: 'sync' });
+        if (this.eventBoard !== null) this._game?.send({ type: 'event-select', eventBoard: this.eventBoard });
       },
       onMessage: (data) => this._onGame(data),
       onError: (message) => this._onError(message),
       onAuthLost: () => this.emit('authLost'),
       onTermsRequired: () => this.emit('termsRequired'),
-      onUnavailable: (code) => { if (!this.result) this.emit('unavailable', code); },
+      onUnavailable: (code) => { if (!this.result && !this.event?.finished) this.emit('unavailable', code); },
     });
   }
 
   _onGame(data) {
     if (!data || typeof data !== 'object') return;
-    if (data.type === 'table') this._applyTable(data);
-    else if (data.type === 'chat') this._pushChat({ from: String(data.name || 'table'), text: String(data.text || '').slice(0, 200), at: Date.now() });
+    if (data.type === 'event' && (data.kind === 'arena' || data.kind === 'simul')) {
+      this.eventKind = data.kind;
+      this.event = data;
+      if (this.eventBoard === null) this.phase = 'event';
+      const available = new Set(data.boards.map((b) => b.id));
+      for (const id of this._eventTables.keys()) if (!available.has(id)) this._eventTables.delete(id);
+      this.emit('event', data);
+    } else if (data.type === 'table' && Number.isSafeInteger(data.eventBoard)) {
+      this._eventTables.set(data.eventBoard, data);
+      if (this.eventBoard === data.eventBoard) this._applyTable(data);
+    } else if (data.type === 'table') this._applyTable(data);
+    else if (data.type === 'replies' && Number.isSafeInteger(data.ply) && Array.isArray(data.choices)) {
+      this.repliesPly = data.ply;
+      this.replies = data.choices;
+    }
+    else if (data.type === 'chat' && (!this.eventKind || data.eventBoard === this.eventBoard)) {
+      this._pushChat({ from: String(data.name || 'table'), text: String(data.text || '').slice(0, 200), at: Date.now() });
+    }
+  }
+
+  closeEventBoard() {
+    if (!this.eventKind) return;
+    this.eventBoard = null;
+    this.state = null;
+    this.result = null;
+    this._moves = [];
+    this._resync = false;
+    this.chatLog = [];
+    this.clocks = null;
+    this.phase = 'event';
+  }
+
+  openEventBoard(id) {
+    const me = this.platform.userId;
+    if (!this.event?.boards.some((b) => b.id === id && !b.over && b.players.includes(me))) return false;
+    this.closeEventBoard();
+    this.eventBoard = id;
+    const cached = this._eventTables.get(id);
+    const sent = this._game?.send({ type: 'event-select', eventBoard: id }) === true;
+    if (!sent) { this.closeEventBoard(); return false; }
+    if (cached) this._applyTable(cached);
+    return true;
   }
 
   _onError(message) {
@@ -274,7 +342,12 @@ export class HostedSessionClient extends Emitter {
     this.ruleset = msg.ruleset;
     this.config.ruleset = msg.ruleset;
     this.config.players = next.players.map((p) => ({ name: p.name, kind: p.kind }));
+    this.ratedMatch = msg.publicMatch === true;
+    this.correspondence = msg.correspondence === true;
+    if (this.repliesPly !== next.ply) this.replies = [];
     this.deadlineAt = msg.deadlineAt ?? null;
+    this.clocks = Array.isArray(msg.clocks) ? msg.clocks.slice() : null;
+    this.clockAt = msg.clockAt ?? null;
     const moves = msg.moves || [];
     const fresh = !prev || moves.length < prevPly;
     this._moves = moves;
@@ -326,12 +399,39 @@ export class HostedSessionClient extends Emitter {
     };
   }
 
+  boardHistory(limit = 60) {
+    const msg = this._eventTables.get(this.eventBoard);
+    if (!msg || !this.state) return [];
+    const first = Math.max(0, msg.moves.length - limit);
+    const before = replayTable(msg, first);
+    const entries = [];
+    for (const move of msg.moves.slice(first)) {
+      const action = decodeEntry(before, move);
+      if (action.type === 'move') {
+        const piece = before.pieces[action.piece];
+        action.from = [piece.r, piece.c];
+      }
+      const snapshot = cloneState(before);
+      entries.push({ text: describeAction(snapshot, action), render: () => describeAction(snapshot, action) });
+      applyInPlace(before, action);
+    }
+    return entries;
+  }
+
   _pushChat(m) {
     this.chatLog.push(m);
     this.emit('chat', m);
   }
 
   get turn() { return this.state?.turn ?? 0; }
+  clockAtTime(now) {
+    if (!this.clocks) return null;
+    const left = this.clocks.slice();
+    if (this.clockAt != null && this.phase === 'active') {
+      left[this.turn] = Math.max(0, left[this.turn] - Math.max(0, now - this.clockAt));
+    }
+    return left;
+  }
   isMyTurn() { return !!this.state && this.phase === 'active' && this.state.phase === 'active' && this.state.turn === this.seat; }
   currentPlayer() { return this.state?.players[this.state.turn]; }
   isAiTurn() { return false; } // the script plays the AI seats
@@ -348,23 +448,39 @@ export class HostedSessionClient extends Emitter {
     if (action.type === 'move') wire = { type: 'move', piece: action.piece, path: action.path };
     else wire = { type: action.type };
     const local = { ...wire, player: this.seat };
-    const ownTurn = ['move', 'resign', 'offerDraw'].includes(wire.type);
-    const check = ownTurn && this.state.turn !== this.seat ? { ok: false, reason: 'not-your-turn' } : validateAction(this.state, local);
+    const ownTurn = wire.type === 'move' || wire.type === 'offerDraw';
+    const check = ownTurn && this.turn !== this.seat ? { ok: false, reason: 'not-your-turn' }
+      : validateAction(this.state, local, { allowOutOfTurnResign: this.ratedMatch || this.correspondence || this.eventBoard !== null });
     if (!check.ok) {
       this.emit('invalid', { reason: check.reason, message: check.reason, action });
       return { ok: false, reason: check.reason };
     }
-    if (!this._game.send({ type: 'act', action: wire })) {
+    const board = this.eventBoard === null ? {} : { eventBoard: this.eventBoard, logLength: this._moves.length };
+    if (!this._game.send({ type: 'act', action: wire, ...board })) {
       this.emit('invalid', { reason: 'not-connected', message: 'not-connected', action });
       return { ok: false, reason: 'not-connected' };
     }
     return { ok: true };
   }
 
+  planReply(forecast, reply, ply) {
+    if (!this.correspondence || !this.state || this.state.ply !== ply || this.isMyTurn()) return false;
+    return this._game?.send({ type: 'premove', ply,
+      forecast: { type: 'move', piece: forecast.piece, path: forecast.path },
+      reply: { type: 'move', piece: reply.piece, path: reply.path },
+    }) === true;
+  }
+
+  clearReplies() {
+    if (!this.correspondence || !this.state || this.isMyTurn()) return false;
+    return this._game?.send({ type: 'premove', ply: this.state.ply, clear: true }) === true;
+  }
+
   async sendChat(text) {
     const clean = String(text || '').slice(0, 200);
     if (!this._game) return { ok: false, error: 'not-connected' };
-    return { ok: !!this._game.send({ type: 'chat', text: clean }) };
+    const board = this.eventBoard === null ? {} : { eventBoard: this.eventBoard };
+    return { ok: !!this._game.send({ type: 'chat', text: clean, ...board }) };
   }
 
   async reportPlayer() {

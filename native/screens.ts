@@ -20,7 +20,7 @@ import { frame } from "starhermit:engine";
 import { bindingLabel } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
-import { isPlayable, playerStats, squareName } from "../js/rules/engine.js";
+import { applyInPlace, cloneState, describeAction, isPlayable, legalActions, playerStats, squareName } from "../js/rules/engine.js";
 import { AI_LEVELS, COSMETICS, LESSONS, RULESETS, THEMES } from "./data.ts";
 import { JOURNEY_STAGES, JOURNEY_CHAPTERS, stageUnlocked, journeyStats } from "../js/content/index.js";
 import { CHALLENGES, constraintSummary } from "../js/content/challenges.js";
@@ -33,6 +33,9 @@ import * as audio from "./audio.ts";
 import * as platform from "./platform.ts";
 import * as A from "./app.ts";
 import { app } from "./app.ts";
+import { cancelRated, league, resumeRated, seekRated } from "./league.ts";
+import { correspondence, inviteCorrespondence } from "./correspondence.ts";
+import { editorPosition, editorSquare, MISS, puzzleMoves, seekStudy, studies } from "./studies.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -154,21 +157,32 @@ export function setHudBlur(v: boolean): void { currentBudgetBlur = v; }
 // ------------------------------------------------------------------ title
 function titleScreen(): void {
   screen("title", 420, (w) => {
+    const actionsWidth = w;
+    ui.column("title-crest", () => {
+      // Phones held sideways keep the buttons on screen instead of the emblem.
+      if (VH >= 560) ui.column("emblem", () => { /* the emblem image is the box's background */ }, { width: 112, height: 112, style: "emblem-img" });
+    }, { align: "center", width: w });
     ui.column("title-block", () => {
-      ui.column("emblem", () => { /* the emblem image is the box's background */ }, { width: 112, height: 112, style: "emblem-img" });
       // The browser build's clamp(2.4rem, 7vw, 4.4rem).
-      ui.style(__l10nStyle("game-title"), __l10nStyle({ text: { size: Math.max(38.4, Math.min(70.4, VW * 0.07)) } })).heading(T("Crown Draughts"));
-      para(T("A carved stone board in a royal garden."), w, "tagline");
-    }, { align: "center", spacing: 8, width: w });
+      ui.style(__l10nStyle("game-title"), __l10nStyle({ text: { size: VH < 560 ? 30 : Math.max(38.4, Math.min(48, VW * 0.07)) } })).heading(T("Crown Draughts"));
+      if (VH >= 560) para(T("A carved stone board in a royal garden."), w, "tagline");
+    }, { align: "center", spacing: 8, width: w, style: "title-plate" });
     ui.id("title-actions").column(T("Main menu"), () => {
       const resume = A.pendingSnapshot();
-      if (resume && btn(T("Resume round — {label}", { label: resume.label }), "btn-primary", {})) A.resumeSnapshot();
-      if (ui.id("play").style(__l10nStyle("btn"), __l10nStyle("btn-primary"), __l10nStyle("btn-xl")).button(T("Play"))) { audio.play("uiConfirm"); A.go("modes"); }
+      if (resume) {
+        const label = T("Resume round — {label}", { label: resume.label });
+        if (btn(label, "btn-primary", { content: () => {
+          ui.style(__l10nStyle({ text: { color: "#241c08", weight: "700", align: "center" } }))
+            .paragraph(label, actionsWidth - 36);
+        } })) A.resumeSnapshot();
+      }
+      if (ui.id("quick").style(__l10nStyle("btn"), __l10nStyle("btn-primary"), __l10nStyle("btn-xl")).button(T("Quick game"))) { audio.play("uiConfirm"); A.startPractice({ ruleset: "duel", level: "beginner", side: 0 }); }
+      if (ui.id("play").style(__l10nStyle("btn"), __l10nStyle("btn-dark")).button(T("Play"))) { audio.play("uiConfirm"); A.go("modes"); }
       const date = A.todayDaily().date.slice(5);
       if (ui.id("daily").style(__l10nStyle("btn")).button(T("Daily Court — {date}", { date }))) A.startDaily();
       if (btn(T("Journey"))) A.go("journey");
       if (btn(T("Learn the rules"))) A.go("learn");
-    }, { spacing: 10, width: Math.min(340, w), align: "stretch" });
+    }, { spacing: 10, width: actionsWidth, align: "stretch" });
     ui.column("title-foot", () => {
       buttonRows("title-footer", [
         { label: T("Profile"), cls: "btn-dark", run: () => A.openModal({ kind: "profile" }) },
@@ -222,21 +236,38 @@ function modesScreen(): void {
         if (hit) { audio.play("uiConfirm"); openMode(m.id); }
       }
     }, { columns: cols, gap, width: w, align: "stretch" });
-    if (btn(T("Back"), "btn-ghost")) A.go("title");
+    actionsRow("court-tools", w, [
+      { label: T("Board editor"), run: () => A.go("editor") },
+      { label: T("Studies"), run: () => A.go("studies") },
+      { label: T("Tactics"), run: () => A.go("tactics") },
+      { label: T("Back"), cls: "btn-ghost", run: () => A.go("title") },
+    ]);
   });
 }
 
 // ------------------------------------------------------------------ setups
-function actionsRow(id: string, w: number, items: { label: string; cls?: string | false; run: () => void }[]): void {
+function actionsRow(id: string, w: number, items: { label: string; cls?: string | false; opts?: ui.ButtonOptions; run: () => void }[]): void {
   buttonRows(id, items, w);
 }
+function chooseRuleset(id: string, current: string, w: number, twoPlayers = false): string {
+  const choices = Object.values(RULESETS).filter((rules) => !twoPlayers || rules.playerCount === 2);
+  const selected = Math.max(0, choices.findIndex((rules) => rules.id === current));
+  const next = ui.id(id).style(__l10nStyle({ width: w })).select(T("Ruleset"), selected, choices.map((rules) => T(rules.name)));
+  const rules = choices[next] ?? choices[selected]!;
+  para(T(rules.description), w, "muted");
+  return rules.id;
+}
 function practiceScreen(): void {
-  const s = A.formState("practice", () => ({ ruleset: "duel", level: "apprentice", side: 0 }));
+  const s = A.formState("practice", () => ({ ruleset: "duel", level: "beginner", side: 0 }));
   screen("practice", 560, (w) => panel("practice-form", w, (iw) => {
     heading(T("Practice"));
-    radioGroup("rs", T("Ruleset"), Object.values(RULESETS).filter((r: Any) => r.playerCount === 2).map((r: Any) => ({ value: r.id, label: T(r.name), desc: T(r.description) })), s.ruleset, iw, (v) => { s.ruleset = v; });
+    s.ruleset = chooseRuleset("practice-ruleset", s.ruleset, iw, true);
     radioGroup("ai", T("Opponent"), Object.values(AI_LEVELS).map((l: Any) => ({ value: l.id, label: `${T(l.name)} (${l.rating})`, desc: T(l.blurb) })), s.level, iw, (v) => { s.level = v; });
-    radioGroup("side", T("Your house"), [{ value: 0, label: T("Ivory (moves first)") }, { value: 1, label: T("Onyx") }], s.side, iw, (v) => { s.side = v; });
+    const onyxFirst = RULESETS[s.ruleset].first === 1;
+    radioGroup("side", T("Your house"), [
+      { value: 0, label: onyxFirst ? T("Ivory") : T("Ivory (moves first)") },
+      { value: 1, label: onyxFirst ? T("Onyx (moves first)") : T("Onyx") },
+    ], s.side, iw, (v) => { s.side = v; });
     para(T("Undo and hints are allowed. Practice never touches your rating."), iw, "note");
     actionsRow("practice-actions", iw, [
       { label: T("Back"), cls: "btn-ghost", run: () => A.go("modes") },
@@ -248,13 +279,14 @@ function localScreen(): void {
   const s = A.formState("local", () => ({ ruleset: "duel", names: [T("Ivory"), T("Onyx"), T("Jade"), T("Ember")], count: 2 }));
   screen("local", 560, (w) => panel("local-form", w, (iw) => {
     heading(T("Pass & Play"));
-    radioGroup("lrs", T("Ruleset"), ["duel", "grand", "melee"].map((id) => ({ value: id, label: T(RULESETS[id].name), desc: T(RULESETS[id].description) })), s.ruleset, iw, (v) => {
-      s.ruleset = v;
-      if (s.count > RULESETS[v].playerCount) s.count = RULESETS[v].playerCount;
-    });
+    const ruleset = chooseRuleset("local-ruleset", s.ruleset, iw);
+    if (ruleset !== s.ruleset) {
+      s.ruleset = ruleset;
+      if (s.count > RULESETS[ruleset].playerCount) s.count = RULESETS[ruleset].playerCount;
+    }
     const n = s.ruleset === "melee" ? s.count : 2;
     for (let i = 0; i < n; i++) {
-      lbl(T("House {n} ({house})", { n: i + 1, house: T(["Ivory", "Jade", "Onyx", "Ember"][i] || "") }), "legend");
+      lbl(T("House {n} ({house})", { n: i + 1, house: T(["Ivory", "Onyx", "Jade", "Ember"][i] || "") }), "legend");
       s.names[i] = ui.textField(`name-${i}`, s.names[i] ?? "", { maxChars: 18, width: iw });
     }
     if (s.ruleset === "melee") {
@@ -280,10 +312,12 @@ function journeyScreen(): void {
   const progress = platform.getProgress();
   const stats = journeyStats(progress);
   screen("journey", 720, (w) => {
-    heading(T("Journey"));
-    para(T("{done} of {total} stages · {stars} of {maxStars} stars", { done: stats.completed, total: stats.total, stars: stats.stars, maxStars: stats.maxStars }), w, "muted");
-    const next = nextMilestone(stats.stars);
-    if (next) para(T("Next mastery reward at {stars} stars: {reward}", { stars: next.stars, reward: T(next.label) }), w, "muted");
+    ui.column("journey-head", () => {
+      heading(T("Journey"));
+      para(T("{done} of {total} stages · {stars} of {maxStars} stars", { done: stats.completed, total: stats.total, stars: stats.stars, maxStars: stats.maxStars }), w - 28, "muted");
+      const next = nextMilestone(stats.stars);
+      if (next) para(T("Next mastery reward at {stars} stars: {reward}", { stars: next.stars, reward: T(next.label) }), w - 28, "muted");
+    }, { width: w, spacing: 6, style: "title-plate" });
     for (const ch of JOURNEY_CHAPTERS) {
       ui.column(`chapter-${ch.id}`, () => {
         heading(`${ch.id.toUpperCase()} — ${T(ch.name)}`, "h3");
@@ -344,8 +378,10 @@ function stageSetupScreen(): void {
 function learnScreen(): void {
   const done = new Set(platform.getProgress().lessonsComplete);
   screen("learn", 560, (w) => {
-    heading(T("Learn the court"));
-    para(T("Each lesson teaches one rule and asks you to play it. Lessons use the same legal-move engine as every other mode."), w);
+    ui.column("learn-head", () => {
+      heading(T("Learn the court"));
+      para(T("Each lesson teaches one rule and asks you to play it. Lessons use the same legal-move engine as every other mode."), w - 28);
+    }, { width: w, spacing: 6, style: "title-plate" });
     for (const lesson of LESSONS) {
       const isDone = done.has(lesson.id);
       const hit = ui.id(`lesson-${lesson.id}`).style(__l10nStyle("mode-card"), __l10nStyle(isDone && "card-done")).button(T(lesson.title), {
@@ -434,9 +470,25 @@ function dailyScreen(): void {
 }
 
 // ------------------------------------------------------------------ hosted play
+function tableClocks(): { value: number; label: string }[] {
+  return [
+    { value: 0, label: T("Untimed") },
+    { value: 1, label: T("Bullet · 1 min") },
+    { value: 3, label: T("Blitz · 3 min") },
+    { value: 10, label: T("Rapid · 10 min") },
+    { value: 30, label: T("Classical · 30 min") },
+    { value: -1, label: T("90-second turn deadline") },
+  ];
+}
 function lobbyScreen(): void {
   screen("lobby", 560, (w) => panel("lobby-form", w, (iw) => {
     heading(T("Hosted play"));
+    actionsRow("online-modes", iw, [
+      ...(platform.signedIn() ? [{ label: T("Rated matchmaking"), run: A.showRatedLobby }] : []),
+      ...(platform.signedIn() ? [{ label: T("Correspondence"), run: A.showCorrespondence }] : []),
+      { label: T("Hosted events"), run: A.showEvents },
+      { label: T("Leagues"), run: A.showLeagues },
+    ]);
     if (!platform.signedIn()) {
       para(T("Hosted play needs a connection to a game host. You are playing standalone, so only Pass & Play is available."), iw, "note-warn");
       actionsRow("lobby-off", iw, [
@@ -445,13 +497,15 @@ function lobbyScreen(): void {
       ]);
       return;
     }
-    const s = A.formState("lobby", () => ({ ruleset: "duel", listed: false, clock: false }));
+    const s = A.formState("lobby", () => ({ ruleset: "duel", listed: false, clock: 0 }));
     heading(T("Host a table"), "h3");
-    radioGroup("hrs", T("Ruleset"), Object.values(RULESETS).map((r: Any) => ({ value: r.id, label: `${T(r.name)} (${T(r.playersLabel)})`, desc: T(r.description) })), s.ruleset, iw, (v) => { s.ruleset = v; });
+    s.ruleset = chooseRuleset("hosted-ruleset", s.ruleset, iw);
     const listed = ui.checkbox(T("List publicly (open matching)"), s.listed);
     if (listed !== s.listed) { s.listed = listed; audio.play("toggle"); }
-    const clock = ui.checkbox(T("90-second turn deadline"), s.clock);
-    if (clock !== s.clock) { s.clock = clock; audio.play("toggle"); }
+    const clocks = tableClocks();
+    const clockIndex = Math.max(0, clocks.findIndex((option) => option.value === s.clock));
+    const clock = ui.id("table-clock").style(__l10nStyle({ width: iw })).select(T("Clock"), clockIndex, clocks.map((option) => option.label));
+    if (clock !== clockIndex && clocks[clock]) { s.clock = clocks[clock]!.value; audio.play("toggle"); }
     actionsRow("host", iw, [{ label: T("Create table"), cls: "btn-primary", run: () => { void A.hostTable(s); } }]);
     heading(T("Join a table"), "h3");
     actionsRow("join", iw, [{ label: T("Join an open table"), cls: "btn-primary", run: () => { void A.quickJoinTable(); } }]);
@@ -470,19 +524,141 @@ function lobbyScreen(): void {
   }));
 }
 
+function correspondenceScreen(): void {
+  screen("correspondence", 600, (w) => panel("correspondence-lobby", w, (iw) => {
+    heading(T("Correspondence"));
+    para(T("Invite a friend. Each player has 24 hours to move."), iw);
+    if (correspondence.error) para(T("Could not update correspondence games."), iw, "note-warn");
+    if (app.hostedClient && !app.hostedClient.state) para(T("Connecting to the match…"), iw);
+    for (const game of correspondence.active) {
+      const label = game.players.map((p) => p.username).join(" · ");
+      if (btn(T("Resume game") + " · " + label)) A.openHostedSession(game.sessionId);
+    }
+    for (const i of correspondence.incoming) {
+      const name = correspondence.friends.find((friend) => friend.userId === i.from)?.username || T("A friend");
+      para(T("{name} invited you to play.", { name }), iw);
+      actionsRow(`corr-invite-${i.inviteId}`, iw, [
+        { label: T("Accept"), cls: "btn-primary", opts: { disabled: correspondence.busy }, run: () => { void A.replyToCorrespondenceInvite(i.inviteId, true); } },
+        { label: T("Decline"), opts: { disabled: correspondence.busy }, run: () => { void A.replyToCorrespondenceInvite(i.inviteId, false); } },
+      ]);
+    }
+    if (correspondence.friends.length) heading(T("Invite a friend"), "h3");
+    for (const f of correspondence.friends) {
+      const pending = correspondence.outgoing.some((i) => i.to === f.userId);
+      const text = pending ? T("Waiting for {name}", { name: f.username }) : T("Invite {name}", { name: f.username });
+      if (btn(text, false, { disabled: pending || correspondence.busy })) void inviteCorrespondence(f.userId);
+    }
+    if (!correspondence.loading && !correspondence.friends.length && !correspondence.active.length && !correspondence.incoming.length) {
+      para(T("Add a friend on StarHermit to start a correspondence game."), iw, "muted");
+    }
+    if (btn(T("Back"), "btn-ghost")) A.leaveHosted();
+  }));
+}
+
+function moveLabel(board: Any, move: Any): string {
+  const from = board.pieces[move.piece];
+  return [squareName(from.r, from.c), ...move.path.map(([r, c]: [number, number]) => squareName(r, c))].join(" → ");
+}
+
+function repliesScreen(): void {
+  const client = app.hostedClient;
+  const live = client?.state;
+  if (!client?.correspondence || !live) return;
+  const form = A.formState("reply-draft", () => ({ ply: live.ply, forecast: 0, reply: 0 }));
+  screen("replies", 680, (w) => panel("reply-plan", w, (iw) => {
+    heading(T("Conditional replies"));
+    if (client.phase !== "active" || client.isMyTurn()) para(T("Return to the board to play your turn."), iw);
+    else {
+      if (form.ply !== live.ply) Object.assign(form, { ply: live.ply, forecast: 0, reply: 0 });
+      const forecasts = legalActions(live);
+      lbl(T("If your opponent plays"), "legend");
+      const selection = ui.id("forecast").select(T("If your opponent plays"), form.forecast, forecasts.map((move: Any) => moveLabel(live, move)));
+      if (selection !== form.forecast) { form.forecast = selection; form.reply = 0; }
+      const forecast = forecasts[form.forecast];
+      const after = cloneState(live);
+      if (forecast) applyInPlace(after, forecast);
+      positionBoard("reply-board", live.ruleset, after.pieces, iw);
+      const replies = legalActions(after);
+      if (replies.length) {
+        lbl(T("Reply with"), "legend");
+        form.reply = ui.id("reply-move").select(T("Reply with"), form.reply, replies.map((move: Any) => moveLabel(after, move)));
+        if (btn(T("Save reply"), "btn-primary") && !client.planReply(forecast, replies[form.reply], form.ply)) A.toast(T("Could not submit the reply."), "warn");
+      } else para(T("No reply is possible after this move."), iw);
+      para(T("Saved replies: {n} of 8", { n: client.replies.length }), iw);
+      for (const pair of client.replies) {
+        para(T("If {move}, play {reply}", { move: moveLabel(live, pair.forecast), reply: moveLabel(live, pair.reply) }), iw, "muted");
+      }
+      if (client.replies.length && btn(T("Clear saved replies"), "btn-ghost")) client.clearReplies();
+    }
+    if (btn(T("Back"), "btn-ghost")) A.go("game");
+  }));
+}
+
+function ratedScreen(): void {
+  screen("rated-table", 580, (w) => panel("rated-form", w, (iw) => {
+    heading(T("Rated matchmaking"));
+    const searching = league.ticket?.status === "queued";
+    if (app.hostedClient && !app.hostedClient.state) para(T("Connecting to the match…"), iw);
+    else {
+      para(T("Crown Duel · Rapid · Two players"), iw, "muted");
+      if (searching) para(T("Searching for an opponent…"), iw);
+      if (league.error) para(T("Matchmaking is temporarily unavailable."), iw, "note-warn");
+      if (league.ticket?.status === "expired") para(T("The search expired. Try again."), iw);
+      actionsRow("rated-queue-actions", iw, [
+        { label: searching ? T("Cancel search") : T("Find rated match"), cls: "btn-primary",
+          opts: { disabled: league.busy }, run: searching ? cancelRated : seekRated },
+        { label: T("Leagues"), run: A.showLeagues },
+      ]);
+      league.matches.forEach((match) => {
+        const title = match.players.map((player) => player.username).join(" · ");
+        if (btn(T("Resume live game") + " · " + title, "btn-ghost")) resumeRated(match.sessionId);
+      });
+    }
+    if (btn(T("Back"), "btn-ghost")) A.leaveHosted();
+  }));
+}
+
+function leaguesScreen(): void {
+  screen("league-standings", 620, (w) => panel("league-form", w, (iw) => {
+    heading(T("Leagues"));
+    actionsRow("league-periods", iw, [
+      { label: T("Weekly league"), opts: { selected: league.period === "weekly" }, run: () => { league.period = "weekly"; } },
+      { label: T("Monthly league"), opts: { selected: league.period === "monthly" }, run: () => { league.period = "monthly"; } },
+    ]);
+    const rows = league.rows[league.period];
+    if (league.standingsError) para(T("League standings are temporarily unavailable."), iw, "note-warn");
+    else if (league.loading) para(T("Loading standings…"), iw, "muted");
+    else if (!rows.length) para(T("Play a rated match to enter the league."), iw, "note");
+    for (const row of rows) {
+      ui.row(`league-row-${row.userId}`, () => {
+        lbl(String(row.rank));
+        para(row.displayName, Math.max(100, iw - 104));
+        ui.spacer();
+        lbl(String(row.score), "bd-total");
+      }, { width: iw, spacing: 8, align: "center" });
+    }
+    if (btn(T("Back"), "btn-ghost")) A.go("lobby");
+  }));
+}
+
 function tableRoomScreen(): void {
   const client = app.hostedClient;
   if (!client) { A.go("lobby"); return; }
   screen("table", 560, (w) => panel("table-form", w, (iw) => {
-    heading(T("Your table"));
-    lbl(T("Join code: {code}", { code: client.joinCode || "—" }), "join-code");
+    heading(client.eventKind === "arena" ? T("Arena") : client.eventKind === "simul" ? T("Simul") : T("Your table"));
+    if (client.eventKind) para(T("At least three players are needed to start."), iw, "note");
+    else {
+      const clockChoice = client.turnDeadlineMs ? -1 : (client.clockMs ?? 0) / 60000;
+      lbl(tableClocks().find((option) => option.value === clockChoice)?.label ?? T("Untimed"), "fact");
+      lbl(T("Join code: {code}", { code: client.joinCode || "—" }), "join-code");
+    }
     for (const p of client.players) {
       ui.column(`seat-${p.seat}`, () => {
         para(T(p.connected ? "{name} — rating {rating}" : "{name} (away) — rating {rating}", { name: T(p.name), rating: p.rating }), iw);
       }, { width: iw, style: "mastery-row" });
     }
     const isHost = client.isHost;
-    if (isHost) { if (btn(T("Start the round"), "btn-primary")) void A.startHostedRound(); }
+    if (isHost) { if (btn(T("Start the round"), "btn-primary", { disabled: !!client.eventKind && client.players.length < 3 })) void A.startHostedRound(); }
     else btn(T("Waiting for the host…"), "btn-primary", { disabled: true });
     if (isHost) {
       heading(P("inviteFriends"), "h3");
@@ -501,7 +677,80 @@ function tableRoomScreen(): void {
   }));
 }
 
+function hostedEventsScreen(): void {
+  screen("events", 600, (width) => panel("events-form", width, (w) => {
+    heading(T("Hosted events"));
+    if (!platform.signedIn()) {
+      para(T("Sign in to host or join an event."), w, "note");
+      if (btn(SH("signIn"), "btn-primary")) A.signIn();
+    } else {
+      const form = A.formState("event", () => ({ kind: 0, duration: 1, seats: 1 }));
+      form.kind = ui.id("event-kind").select(T("Event type"), form.kind, [T("Arena"), T("Simul")]);
+      const arena = form.kind === 0;
+      para(arena ? T("Play repeated pairings until time runs out. A win earns two points, a draw one.")
+        : T("The host plays every guest at once and can switch boards."), w, "note");
+      const mins = [5, 10, 20], sizes = arena ? [3, 4, 6, 8] : [3, 4, 5];
+      form.duration = ui.id("event-duration").select(T("Clock"), form.duration, mins.map((n) => T("{n} min", { n })));
+      form.seats = ui.id("event-seats").select(T("Players"), Math.min(sizes.length - 1, form.seats), sizes.map(String));
+      if (btn(T("Create event"), "btn-primary", { disabled: app.eventBusy })) {
+        void A.hostEvent(arena ? "arena" : "simul", mins[form.duration]!, sizes[form.seats]!);
+      }
+      if (btn(T("Resume event"), "btn", { disabled: app.eventBusy })) void A.resumeEvent();
+      heading(P("tableInvites"), "h3");
+      if (!app.invites?.length) para(app.invites === null ? "…" : P("noInvites"), w);
+      else for (const inv of app.invites) {
+        ui.row("event-invite-" + inv.id, () => {
+          para(P("from", { name: inv.name }), w * 0.62);
+          if (ui.id("event-accept-" + inv.id).style(__l10nStyle("btn")).button(P("join"))) void A.acceptTableInvite(inv.id);
+        }, { width: w, spacing: 8, align: "center" });
+      }
+    }
+    if (btn(T("Back"), "btn-ghost")) A.go("lobby");
+  }));
+}
+
+function eventBoardsScreen(): void {
+  const client = app.hostedClient, event = client?.event;
+  if (!event) return;
+  screen("event-boards", 660, (width) => panel("event-dashboard", width, (w) => {
+    heading(event.kind === "arena" ? T("Arena") : T("Simul"));
+    para(event.finished ? T("Event ended") : eventTime(event.until), w, "fact");
+    const me = platform.roomsAdapter.userId;
+    heading(T("Event boards"), "h3");
+    const mine = (event.boards as Any[]).filter((b) => b.players.includes(me));
+    if (!mine.some((b) => !b.over) && !event.finished && event.kind === "arena") para(T("Waiting for a pairing…"), w, "note");
+    for (const board of mine.slice().sort((a, b) => Number(a.over) - Number(b.over) || b.id - a.id)) {
+      const seat = board.players.indexOf(me), peer = board.names[1 - seat];
+      const status = board.over
+        ? board.reason === "event-time" ? T("Unfinished") : board.winner === null ? T("A Truce") : board.winner === seat ? T("Victory") : T("Defeat")
+        : board.turn === seat ? T("Your turn") : T("{name} to move", { name: peer });
+      const label = T("Board {n} · {name}", { n: board.id, name: peer });
+      const id = "event-board-" + board.id;
+      const narrow = w < 440;
+      const contents = () => {
+        para(`${label} · ${status}`, board.over || narrow ? w : w * 0.66, "text");
+        if (!board.over && ui.id("open-event-board-" + board.id).style(__l10nStyle("btn"), __l10nStyle(board.turn === seat ? "btn-primary" : "btn-ghost")).button(T("Open board"))) A.openEventBoard(board.id);
+      };
+      if (narrow) ui.column(id, contents, { width: w, spacing: 4 });
+      else ui.row(id, contents, { width: w, align: "center", spacing: 6 });
+    }
+    heading(T("Standings"), "h3");
+    for (const p of event.players as Any[]) {
+      const result = T("{wins} wins · {draws} draws · {losses} losses", { wins: p.wins, draws: p.draws, losses: p.losses });
+      const name = event.kind === "simul" && event.host === p.id ? T("Host: {name}", { name: p.name }) : p.name;
+      para(`${name} · ${T("{n} points", { n: p.points })} · ${result}`, w, "text");
+    }
+    if (btn(T("Leave event"), "btn-ghost")) void A.leaveEvent();
+  }));
+}
+
+function eventTime(until: number): string {
+  const left = Math.max(0, Math.ceil((until - platform.nowMs()) / 1000));
+  return T("Time left: {time}", { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` });
+}
+
 // ------------------------------------------------------------------ results
+const rows0 = (brk: Any): number[] => Object.values(brk.components) as number[];
 function resultsScreen(): void {
   const r = app.lastResults;
   if (!r) { A.go("title"); return; }
@@ -509,6 +758,7 @@ function resultsScreen(): void {
   const me = outcome.mySeat;
   const brk = over.breakdowns[me];
   const goalMissed = over.goalMet === false && over.winner !== null && outcome.iWon;
+  const iResigned = over.reason === "resignation" && !outcome.iWon && !outcome.localMultiplayer;
   const headline = goalMissed ? T("Goal Missed") : over.winner === null ? T("A Truce")
     : outcome.iWon ? T("Victory") : outcome.localMultiplayer ? T("{name} wins", { name: T(over.winnerName || "A house") }) : T("Defeat");
   const banner = over.winner === null ? null : (goalMissed || (!outcome.iWon && !outcome.localMultiplayer)) ? "banner-defeat" : "banner-victory";
@@ -516,22 +766,24 @@ function resultsScreen(): void {
   screen("results", 520, (w) => panel("results-panel", w, (iw) => {
     if (banner) ui.column("banner", () => { /* the illustration is the box's background */ }, { width: iw, height: iw * 384 / 896, style: banner });
     ui.style(__l10nStyle(tone)).paragraph(headline, iw);
-    ui.style(__l10nStyle("center-muted")).paragraph(T(over.reasonText), iw);
-    heading(T("Score breakdown"), "legend");
+    ui.style(__l10nStyle("center-muted")).paragraph(iResigned ? T("You resigned.") : T(over.reasonText), iw);
+    const scored = brk.total !== 0 || rows0(brk).some((v) => v !== 0);
+    if (scored) heading(T("Score breakdown"), "legend");
     const rows: [string, number][] = [
       [T("Captures"), brk.components.captures], [T("Crowns taken"), brk.components.crowns], [T("Pieces preserved"), brk.components.survival],
       [T("Objective"), brk.components.objective], [T("Efficiency"), brk.components.efficiency], [T("Speed"), brk.components.timeBonus],
       [T("Slips"), brk.components.penalties],
     ];
-    ui.grid("breakdown", () => {
+    if (scored) ui.grid("breakdown", () => {
       for (const [label, val] of rows) {
+        if (!val) continue;
         lbl(label, "bd-label");
         ui.style(__l10nStyle(val < 0 ? "bd-neg" : "bd-value")).label(val > 0 ? `+${val}` : String(val));
       }
       lbl(T("Total"), "bd-total");
       ui.style(__l10nStyle("bd-total"), __l10nStyle({ text: { align: "end" } })).label(String(brk.total));
     }, { columns: [{ fr: 1 }, { width: "auto", align: "end" }], gap: { row: 6, column: 12 }, width: iw, rowStyle: "bd-row" });
-    const f = [T("{n} plies", { n: over.plies })];
+    const f = [T("Turns: {n}", { n: app.session?.state?.log.filter((entry: Any) => entry.t === "m").length ?? over.plies })];
     if (Number.isFinite(over.elapsedMs)) f.push(`${(over.elapsedMs / 1000).toFixed(0)}s`);
     if (outcome.ratingDelta) f.push(T("rating {delta}", { delta: `${outcome.ratingDelta > 0 ? "+" : ""}${outcome.ratingDelta}` }));
     if (over.assistsUsed) f.push(T("assists used"));
@@ -549,8 +801,207 @@ function resultsScreen(): void {
     const items: { label: string; cls?: string | false; run: () => void }[] = [];
     if (outcome.nextAction) items.push({ label: outcome.nextAction.label(), cls: "btn-primary", run: outcome.nextAction.fn });
     items.push({ label: T("Play again"), run: () => A.retryLast() });
+    if (app.session?.state?.log.some((entry: Any) => entry.t === "m")) items.push({ label: T("Engine review"), run: A.openReview });
+    items.push({ label: T("Download PDN"), run: () => { void A.downloadPdn(); } });
     items.push({ label: T("Leave"), cls: "btn-ghost", run: () => A.exitToTitle() });
     actionsRow("results-actions", iw, items);
+    consentBanner(iw);
+  }));
+}
+
+type DisplayPiece = { r: number; c: number; owner: number; crowned: boolean; captured?: boolean };
+function positionBoard(id: string, ruleset: string, pieces: DisplayPiece[], width: number, options: {
+  onPick?: (r: number, c: number) => void;
+  highlighted?: (r: number, c: number) => boolean;
+  selected?: (r: number, c: number) => boolean;
+} = {}): void {
+  const count = RULESETS[ruleset].size;
+  const size = Math.min(width, 432);
+  const tile = (size - 12 - 2 * (count - 1)) / count;
+  const placed = new Map(pieces.filter((piece) => !piece.captured).map((piece) => [piece.r * count + piece.c, piece]));
+  const names = ["Ivory", "Onyx", "Jade", "Ember"];
+  const colors = ["ivory", "onyx", "jade", "ember"];
+  ui.column(id, () => {
+    ui.grid(id + "-squares", () => {
+      for (let r = count - 1; r >= 0; r--) for (let c = 0; c < count; c++) {
+        const square = squareName(r, c);
+        const active = isPlayable(count, r, c, ruleset);
+        const piece = placed.get(r * count + c);
+        const desc = piece ? T(piece.crowned ? "{name} crowned piece" : "{name} piece", { name: T(names[piece.owner]!) }) : T("empty");
+        const label = square + ": " + desc;
+        const info = { piece, target: options.highlighted?.(r, c) ?? false, selected: options.selected?.(r, c) ?? false, capture: false, last: false };
+        const hit = ui.id(id + "-" + square).widget(label, {
+          role: active && options.onPick ? "button" : "none",
+          size: { width: tile, height: tile },
+          draw: (rect, state) => {
+            if (active) drawCell(rect, info, piece ? colors[piece.owner] ?? null : null, false, state.highContrast);
+            else draw.roundRect(rect.x, rect.y, rect.width, rect.height, 2 * SCALE, "#ada196");
+            const coordinate = { size: Math.min(12, rect.width * 0.24), color: "#fff9e9", stroke: { color: "#151811", width: 2 } };
+            if (c === 0) draw.text(String(r + 1), rect.x + 2, rect.y + 1, coordinate);
+            if (r === 0) draw.text(square[0]!, rect.x + rect.width * 0.76, rect.y + rect.height * 0.72, coordinate);
+          },
+        });
+        if (hit.activated && active) options.onPick?.(r, c);
+      }
+    }, { columns: count, gap: 2 });
+  }, { style: "board-panel", padding: 6, width: size });
+}
+
+function editorScreen(): void {
+  const form = A.formState("editor", () => ({ board: editorPosition("duel"), side: 0, ai: 2 }));
+  screen("editor", 720, (width) => panel("editor-work-pane", width, (w) => {
+    heading(T("Board editor"));
+    const editor = form.board;
+    const rules = chooseRuleset("editor-rules", editor.ruleset, w, true);
+    if (rules !== editor.ruleset) { form.board = editorPosition(rules); return; }
+    const sides = [T("Ivory"), T("Onyx")];
+    lbl(T("Side to move"), "legend");
+    editor.turn = ui.id("editor-turn").select(T("Side to move"), editor.turn, sides);
+    const types = [
+      T("{name} piece", { name: sides[0]! }), T("{name} crowned piece", { name: sides[0]! }),
+      T("{name} piece", { name: sides[1]! }), T("{name} crowned piece", { name: sides[1]! }), T("Remove piece"),
+    ];
+    lbl(T("Piece to place"), "legend");
+    editor.tool = ui.id("editor-piece").select(T("Piece to place"), editor.tool, types);
+    positionBoard("editor-board", editor.ruleset, editor.pieces, w, { onPick: (r, c) => editorSquare(editor, r, c) });
+    actionsRow("edit-board-tools", w, [
+      { label: T("Clear board"), run: () => { editor.pieces = []; } },
+      { label: T("Starting position"), run: () => { form.board = editorPosition(editor.ruleset); } },
+    ]);
+    lbl(T("Your house"), "legend");
+    form.side = ui.id("editor-side").select(T("Your house"), form.side, sides);
+    const levels = Object.values(AI_LEVELS);
+    form.ai = ui.id("editor-opponent").select(T("Opponent"), form.ai, levels.map((level) => T(level.name)));
+    editor.name = ui.textField("editor-title", editor.name, { maxChars: 48, width: Math.min(320, w), placeholder: T("Study name") });
+    actionsRow("editor-actions", w, [
+      { label: T("Play this position"), cls: "btn-primary", run: () => A.playEditedPosition(editor, form.side, levels[form.ai]!.id) },
+      { label: T("Save as puzzle"), run: () => A.saveEditedPuzzle(editor) },
+      { label: T("Back"), cls: "btn-ghost", run: () => A.go("modes") },
+    ]);
+  }));
+}
+
+function studiesScreen(): void {
+  const form = A.formState("study-import", () => ({ text: "" }));
+  screen("studies", 720, (w) => {
+    heading(T("Studies"));
+    if (!studies().length) para(T("Save a game from Engine review or create a puzzle in the Board editor."), w, "note");
+    for (const study of studies()) {
+      const name = study.name || T(study.goal === "best-move" ? "Custom puzzle" : "Study");
+      if (btn(name)) A.openStudy(study);
+      const subtitle = T(RULESETS[study.ruleset].name) + (study.goal === "line" ? " · " + T("{n} plies", { n: study.actions.length }) : "");
+      para(subtitle, w, "muted");
+    }
+    form.text = ui.textField("study-import-text", form.text, { maxChars: 65536, width: w, placeholder: T("Paste study") });
+    actionsRow("study-library-actions", w, [
+      { label: T("Import study"), opts: { disabled: !form.text.trim() }, run: () => { if (A.importStudy(form.text)) form.text = ""; } },
+      { label: T("Open PDN file"), run: () => { void A.openPdn(); } },
+      { label: T("Board editor"), run: () => A.go("editor") },
+      { label: T("Back"), cls: "btn-ghost", run: () => A.go("modes") },
+    ]);
+  });
+}
+
+function tacticsScreen(): void {
+  screen("tactics", 560, (w) => panel("tactics-form", w, (iw) => {
+    const rating = app.profile.puzzles;
+    heading(T("Tactics"));
+    para(T("Puzzle rating {n}", { n: rating.rating }), iw);
+    para(T("Solved {n} of {total}", { n: rating.solved, total: rating.attempts }), iw, "muted");
+    actionsRow("tactics-actions", iw, [
+      { label: T("Start puzzle"), cls: "btn-primary", run: A.startTactic },
+      { label: T("Back"), cls: "btn-ghost", run: () => A.go("modes") },
+    ]);
+  }));
+}
+
+function studyScreen(): void {
+  const v = app.review;
+  if (!v) return;
+  const form = A.formState("view-study", () => ({ name: v.study.name ?? "" }));
+  // Wide windows: the review board on the left, the move list beside it.
+  const twoCol = VW >= 1100 && !v.solving;
+  screen("study", twoCol ? 880 : 760, (width) => panel("study-work-pane", width, (full) => {
+    const w = twoCol ? Math.min(360, (full - 20) / 2) : full;
+    const title = v.rated ? T("Tactics") : v.solving ? T("Custom puzzle") : v.back === "results" ? T("Engine review") : T("Study");
+    heading(v.study.name || title);
+    if (v.solving && !v.answer) {
+      const turn = T(v.board.turn === 0 ? "Ivory" : "Onyx");
+      para(T(RULESETS[v.study.ruleset].name) + " · " + T("{name} to move", { name: turn }), w);
+    }
+    const note = v.notes.find((row) => row.step === v.step);
+    const shown = note && (note.loss === 0 ? note.played : note.best);
+    const missedPuzzle = v.answer?.loss ? v.answer.best : null;
+    const choices = v.solving && v.piece !== null ? puzzleMoves(v) : [];
+    const board = (): void => positionBoard("study-board", v.study.ruleset, (missedPuzzle ? v.board : v.answerBoard ?? v.board).pieces, w, {
+      ...(v.solving && !v.answer ? { onPick: A.playPuzzleSquare } : {}),
+      selected: (r, c) => !v.solving && note ? shown!.from[0] === r && shown!.from[1] === c : missedPuzzle ? missedPuzzle.from[0] === r && missedPuzzle.from[1] === c
+        : !v.answer && v.board.pieces.some((piece: DisplayPiece & { id: number }) => piece.id === v.piece && piece.r === r && piece.c === c),
+      highlighted: (r, c) => {
+        if (missedPuzzle) return missedPuzzle.path.some(([row, column]) => row === r && column === c);
+        if (v.solving) return choices.some(({ path }) => path[v.path.length]?.[0] === r && path[v.path.length]?.[1] === c);
+        return shown?.path.at(-1)?.[0] === r && shown.path.at(-1)?.[1] === c;
+      },
+    });
+    const details = (): void => {
+    const dw = twoCol ? full - w - 20 : w;
+    if (v.solving) {
+      if (v.rated) {
+        const delta = v.rated.change;
+        const currentRating = T("Puzzle rating {n}", { n: app.profile.puzzles.rating });
+        para(delta === null ? currentRating : currentRating + " · " + (delta > 0 ? "+" : "") + String(delta), dw);
+      }
+      if (!v.answer) para(T("Find a best move."), dw);
+      if (v.answer) {
+        para(v.answer.loss === 0 ? T("Puzzle solved") : T("A stronger move was available."), dw);
+        if (v.answer.loss > 0) para(T("Engine choice: {move}", { move: describeAction(v.board, v.answer.best) }), dw);
+        if (v.rated) { if (btn(T("Next puzzle"), "btn-primary")) A.startTactic(); }
+        else if (btn(T("Retry"))) { v.answer = null; v.answerBoard = null; v.piece = null; v.path = []; }
+      } else if (v.piece !== null && btn(T("Clear selection"))) { v.piece = null; v.path = []; }
+    } else {
+      const moves = v.study.actions.filter((x: Any) => x.type === "move").length;
+      para(T("Position {n} of {total}", { n: Math.min(v.step, moves), total: moves }), dw);
+      if (v.pdnResult && v.pdnResult !== "*") para(T("Recorded result: {result}", { result: v.pdnResult }), dw, "muted");
+      actionsRow("study-replay-actions", dw, [
+        { label: T("Previous move"), opts: { disabled: v.step === 0 }, run: () => seekStudy(v, v.step - 1) },
+        { label: T("Next move"), opts: { disabled: v.step >= moves }, run: () => seekStudy(v, v.step + 1) },
+      ]);
+      if (note) {
+        para(T("Played: {move}", { move: describeAction(v.board, note.played) }), dw);
+        para(note.forced ? T("Only legal move.") : note.loss === 0 ? T("Matches the engine’s choice.") :
+          T("Engine choice: {move}", { move: describeAction(v.board, note.best) }), dw);
+      }
+      if (v.study.actions.length > 0) {
+        para(v.finished ? T("Missed chances: {n}", { n: v.notes.filter((row) => row.loss >= MISS).length }) :
+          T("Analysing move {n} of {total}", { n: v.cursor?.ply ?? 0, total: v.study.actions.length }), dw);
+        v.missesOnly = ui.id("review-miss-filter").checkbox(T("Show missed chances only"), v.missesOnly);
+        const rows = v.notes.filter((row) => !v.missesOnly || row.loss >= MISS);
+        for (const row of rows) {
+          const start = squareName(row.played.from[0], row.played.from[1]);
+          const end = row.played.path.at(-1)!;
+          // Annotation marks as in printed games: ?? a blunder, ? a missed chance.
+          const mark = row.loss >= MISS ? `${row.loss >= MISS * 3 ? " ??" : " ?"} −${Math.min(99, row.loss / 100).toFixed(1)}` : "";
+          const label = `${row.step + 1}. ${start} → ${squareName(end[0], end[1])}${mark}`;
+          if (btn(label, row.step === v.step ? "btn-primary" : "btn-ghost")) seekStudy(v, row.step);
+        }
+      }
+    }
+    if (v.rated) {
+      if (btn(T("Back"), "btn-ghost")) A.closeStudy();
+    } else {
+      form.name = ui.textField("study-name", form.name, { maxChars: 48, width: Math.min(dw, 320), placeholder: T("Study name") });
+      actionsRow("view-study-actions", dw, [
+        { label: T("Save study"), run: () => A.saveNamedStudy(v.study, form.name) },
+        { label: T("Copy study"), run: () => A.copyStudy({ ...v.study, name: form.name || v.study.name }) },
+        { label: T("Back"), cls: "btn-ghost", run: A.closeStudy },
+      ]);
+    }
+    };
+    if (twoCol) ui.row("study-cols", () => {
+      ui.column("study-left", board, { width: w, spacing: 10 });
+      ui.column("study-right", details, { width: full - w - 20, spacing: 10 });
+    }, { spacing: 20, width: full, align: "start" });
+    else { board(); details(); }
   }));
 }
 
@@ -558,35 +1009,80 @@ function resultsScreen(): void {
 function hudTopbar(): void {
   const s = app.session;
   const st = s.state;
+  const compact = phone();
+  const event = app.hostedClient?.eventKind;
   ui.place("topbar", "top", () => {
     ui.row("topbar-row", () => {
       ui.column("topbar-left", () => {
-        ui.style(__l10nStyle("hud-title")).label(A.objectiveTitle(s.config, app.lessonRun?.lesson));
-        const sub = A.objectiveSub(s.config);
+        const hosted = app.hostedClient;
+        const title = hosted?.eventKind
+          ? `${hosted.eventKind === "arena" ? T("Arena") : T("Simul")} · #${hosted.eventBoard}`
+          : A.objectiveTitle(s.config, app.lessonRun?.lesson);
+        const room = phone() ? Math.max(90, VW - 290) : Math.max(160, VW * 0.4);
+        if (ui.measureText(title, { style: "hud-title" }).width / SCALE <= room) ui.style(__l10nStyle("hud-title")).label(title);
+        else ui.style(__l10nStyle("hud-title")).paragraph(title, room);
+        let sub = A.objectiveSub(s.config);
+        if (hosted?.event) sub = eventTime(hosted.event.until);
+        else if (app.hostedClient?.correspondence && app.hostedClient.deadlineAt !== null) {
+          const minutes = Math.max(0, Math.ceil((app.hostedClient.deadlineAt - platform.nowMs()) / 60000));
+          sub = T("Turn time left: {h}h {m}m", { h: Math.floor(minutes / 60), m: minutes % 60 });
+        }
         if (sub) ui.style(__l10nStyle("objective-sub")).label(sub);
       }, { spacing: 2 });
       ui.spacer();
+      if (VH < 560) { turnNotes(0); ui.spacer(); }
       ui.row("topbar-right", () => {
         if (st?.phase === "active") {
           const pl = st.players[st.turn];
           const mine = app.hostedClient ? st.turn === app.hostedClient.seat : pl.kind === "human";
-          const text = T(mine ? "{name} to move — you" : "{name} to move", { name: T(pl.name) });
+          // One person at this screen: "Your turn". Pass & Play names the house.
+          const solo = !!app.hostedClient || st.players.filter((p: Any) => p.kind === "human").length === 1;
+          const text = mine && solo ? T("Your turn") : T(mine ? "{name} to move — you" : "{name} to move", { name: T(pl.name) });
           ui.row("turn", () => {
             ui.widget("turn-color", { role: "none", size: { width: 10, height: 18 }, draw: (r) => draw.roundRect(r.x, r.y, r.width, r.height, 3, COLOR_HEX[pl.color] || "#e8ddc4") });
             // Phones: the banner wraps beside the title and the Pause button.
-            if (phone()) ui.style(__l10nStyle("text"), __l10nStyle({ text: { size: 13, weight: "700" } })).paragraph(text, Math.max(90, VW - 250));
+            if (phone()) ui.style(__l10nStyle("text"), __l10nStyle({ text: { size: 13, weight: "700" } })).paragraph(text, Math.max(90, VW - 280));
             else ui.label(text);
           }, { style: "turn-banner", spacing: 8, align: "center" });
         }
         if (app.clock && !phone()) clocks();
         if (app.thinking) ui.style(__l10nStyle("thinking")).label("…");
-        if (ui.id("pause").style(__l10nStyle("btn"), __l10nStyle("btn-ghost")).button(T("Pause"))) { audio.play("uiClick"); A.togglePause(true); }
+        if (event && !compact) eventBoardsButton();
+        else if (!event && (!compact || !app.hostedClient?.correspondence) && ui.id("pause").style(__l10nStyle("btn"), __l10nStyle("btn-ghost")).button(T("Pause"))) {
+          audio.play("uiClick");
+          A.togglePause(true);
+        }
       }, { spacing: 10, align: "center" });
     }, { width: VW, align: "start", padding: { top: 8, bottom: 8, start: 12, end: 12 }, style: "topbar" });
-    if (app.clock && phone()) ui.row("clock-row", () => clocks(), { spacing: 8, padding: { start: 12 } });
+    if (VH >= 560) turnNotes(VW);
+    if (compact && (app.clock || event)) ui.row("clock-row", () => {
+      if (app.clock) clocks();
+      if (event) eventBoardsButton();
+    }, { spacing: 8, align: "center", padding: { start: 12, end: 12 } });
   });
 }
-const COLOR_HEX: Record<string, string> = { ivory: "#e8ddc4", onyx: "#3a3f4a", jade: "#4a8a68", ember: "#b05038" };
+/** Under the top bar: the capture tally of a two-house game and the forced-jump call. */
+function turnNotes(width: number): void {
+  const st = app.session.state;
+  if (st.phase !== "active") return;
+  const forced = app.game?.syncForced().length ?? 0;
+  const humans = st.players.map((p: Any, i: number) => (p.kind === "human" ? i : -1)).filter((i: number) => i >= 0);
+  const me: number = app.hostedClient ? app.hostedClient.seat : humans.length === 1 ? humans[0] : -1;
+  const taken = st.pieces.filter((p: Any) => p.captured && p.owner !== me).length;
+  const lost = st.pieces.filter((p: Any) => p.captured && p.owner === me).length;
+  const tally = me >= 0 && st.players.length === 2 && taken + lost > 0;
+  if (!forced && !tally) return;
+  ui.row("turn-notes", () => {
+    if (tally) ui.style(__l10nStyle("turn-banner"), __l10nStyle("text")).label(T("Taken {a} · Lost {b}", { a: taken, b: lost }));
+    if (forced) ui.style(__l10nStyle("toast-warn")).label(T("You must jump!"));
+  }, { spacing: 8, justify: "center", align: "center", ...(width ? { width, padding: { top: 4 } } : {}) });
+}
+function eventBoardsButton(): void {
+  if (ui.id("event-boards").style(__l10nStyle("btn"), __l10nStyle("btn-ghost")).button(T("Event boards"))) {
+    queueMicrotask(A.showEventBoards);
+  }
+}
+const COLOR_HEX: Record<string, string> = { ivory: "#e8ddc4", onyx: "#56668e", jade: "#4a8a68", ember: "#b05038" };
 function clocks(): void {
   const st = app.session.state;
   app.clock!.forEach((ms, i) => {
@@ -626,7 +1122,8 @@ function leftRail(w: number, h: number, withCoach: boolean): void {
       if (config?.par) bits.push(T("Par: {par} plies (now {ply})", { par: config.par, ply: st.ply }));
       if (config?.goal?.maxPlies) bits.push(T("Must win by ply {n} (now {ply})", { n: config.goal.maxPlies, ply: st.ply }));
       if (config?.goal?.maxLost != null) bits.push(T("Lose at most {n} pieces", { n: config.goal.maxLost }));
-      bits.push(T("Draw clock: {n}/{max}", { n: st.sinceProgress, max: RULESETS[st.ruleset].drawPlies }));
+      const max = RULESETS[st.ruleset].drawPlies;
+      if (max != null) bits.push(T("Draw clock: {n}/{max}", { n: st.sinceProgress, max }));
       for (const b of bits) para(b, iw, "fact");
     });
     railCard("moves", w, (iw) => {
@@ -647,13 +1144,21 @@ function rightRail(w: number, chatH: number): void {
       const bw = (iw - 6) / 2;
       ui.grid("action-grid", () => {
         const b = (label: string, run: () => void): void => { if (ui.style(__l10nStyle("btn"), __l10nStyle("btn-ghost"), __l10nStyle({ width: bw, padding: 6 })).button(label)) { audio.play("uiClick"); run(); } };
-        b(T("Undo"), () => app.game?.requestUndo());
-        b(T("Hint"), () => app.game?.requestHint());
+        // Narrow windows have Undo and Hint in the tray.
+        if (!compact()) {
+          b(T("Undo"), () => app.game?.requestUndo());
+          b(T("Hint"), () => app.game?.requestHint());
+        }
         b(T("Offer draw"), () => { void A.offerDraw(); });
         b(T("Resign"), () => { void A.resign(); });
         b(T("Camera"), () => A.cycleCamera());
         b(T("HTML board"), () => A.toggleBoard());
       }, { columns: 2, gap: 6, width: iw });
+      if (app.hostedClient?.correspondence) {
+        if (!app.hostedClient.isMyTurn() && btn(T("Conditional replies"))) A.go("replies");
+        if (btn(T("Continue later"), "btn-ghost")) A.showCorrespondence();
+      }
+      if (app.hostedClient?.eventKind && btn(T("Pause"), "btn-ghost")) A.togglePause(true);
     });
     railCard("houses", w, (iw) => {
       heading(T("Houses"), "rail-h");
@@ -690,8 +1195,6 @@ function tray(): void {
     { label: T("Info"), drawer: "left", run: () => { app.drawer = app.drawer === "left" ? null : "left"; } },
     { label: T("Undo"), run: () => app.game?.requestUndo() },
     { label: T("Hint"), run: () => app.game?.requestHint() },
-    { label: T("Draw"), run: () => { void A.offerDraw(); } },
-    { label: T("Pause"), run: () => A.togglePause(true) },
     { label: T("Actions"), drawer: "right", run: () => { app.drawer = app.drawer === "right" ? null : "right"; } },
   ];
   if (left) items.reverse();
@@ -714,8 +1217,8 @@ function semanticBoard(g: NonNullable<typeof app.game>, maxSize: number, bottom:
   const cell = (size - 12 - 2 * (n - 1)) / n;
   ui.place("dom-board", { anchor: "bottom", y: bottom }, () => {
     ui.id("board-grid").grid(T("Game board"), () => {
-      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
-        const playable = isPlayable(n, r, c);
+      for (let r = n - 1; r >= 0; r--) for (let c = 0; c < n; c++) {
+        const playable = isPlayable(n, r, c, st.ruleset);
         if (!playable) {
           ui.widget(`v-${r}-${c}`, { role: "none", size: { width: cell, height: cell } });
           continue;
@@ -813,10 +1316,10 @@ function toasts(): void {
     }
   }, { spacing: 6, align: "center" });
 }
-function consentBanner(): void {
-  if (app.settings.telemetryConsent !== null || app.screen === "game" || app.modals.length) return;
-  const w = Math.min(480, VW - 24);
-  ui.place("consent", { anchor: "bottom", y: 12 }, () => {
+/** Asked under the first results card, never over the game or the menus. */
+function consentBanner(w: number): void {
+  if (app.settings.telemetryConsent !== null) return;
+  ui.column("consent", () => {
     para(T("Help improve Crown Draughts with anonymous usage stats (round start/end, tutorial steps, errors). No text, pointers, or personal data — ever. Off by default."), w - 36, "muted");
     ui.row("consent-actions", () => {
       ui.spacer();
@@ -881,7 +1384,8 @@ function expiredModal(m: Extract<A.Modal, { kind: "expired" }>): void {
 
 function helpModal(): void {
   card("help", T("How the court works"), 720, (w) => {
-    const cards: [string, string][] = [
+    const rules = RULESETS[app.session?.state?.ruleset || ""];
+    const cards: [string, string][] = rules?.promotion ? [[T(rules.name), T(rules.description)]] : [
       [T("Moving"), T("Pieces step one square diagonally forward along the dark squares. Tap a piece to see where it may go; glowing squares are legal destinations.")],
       [T("Capturing"), T("Jump over an adjacent enemy piece onto the empty square beyond to capture it. Captures are mandatory — if one exists, the court refuses quiet moves.")],
       [T("Chains"), T("After a jump, if the same piece can jump again, it must. Chains end when no jump remains. Long chains are the soul of the game.")],
@@ -1058,10 +1562,19 @@ function drawScreensImmediate(): void {
     case "daily": dailyScreen(); break;
     case "lobby": lobbyScreen(); break;
     case "table-room": tableRoomScreen(); break;
+    case "events": hostedEventsScreen(); break;
+    case "event-boards": eventBoardsScreen(); break;
+    case "rated": ratedScreen(); break;
+    case "correspondence": correspondenceScreen(); break;
+    case "replies": repliesScreen(); break;
+    case "leagues": leaguesScreen(); break;
     case "results": resultsScreen(); break;
+    case "editor": editorScreen(); break;
+    case "studies": studiesScreen(); break;
+    case "study": studyScreen(); break;
+    case "tactics": tacticsScreen(); break;
     case "game": gameHud(); break;
   }
-  consentBanner();
   toasts();
   dialogs();
 }

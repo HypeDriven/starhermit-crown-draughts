@@ -35,6 +35,7 @@ export const DEFAULT_PROFILE = {
   name: 'Guest Gardener',
   avatar: { color: '#d4af37', icon: 'crown' },
   rating: { duel: 1000, grand: 1000, melee: 1000 },
+  puzzles: { rating: 1000, attempts: 0, solved: 0, recent: /** @type {string[]} */ ([]) },
 };
 
 export const DEFAULT_PROGRESS = {

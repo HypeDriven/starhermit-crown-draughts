@@ -1,4 +1,6 @@
 {
   "high-score": { "name": "High score", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 20000 },
-  "hosted-wins": { "name": "Hosted table wins", "scoreType": "integer", "sortDirection": "desc", "minScore": 1, "maxScore": 1000000 }
+  "hosted-wins": { "name": "Hosted table wins", "scoreType": "integer", "sortDirection": "desc", "minScore": 1, "maxScore": 1000000 },
+  "weekly-league": { "name": "Weekly league", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 1000000, "resetSchedule": "weekly" },
+  "monthly-league": { "name": "Monthly league", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 1000000, "resetSchedule": "monthly" }
 }

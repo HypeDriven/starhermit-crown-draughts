@@ -13,8 +13,6 @@ const lines = [
   '# Pass & Play: a whole duel on the semantic board, to the results (tools/gen-play.mjs).',
   'until 600 Crown Draughts',
   'frames 20',
-  'click No thanks',
-  'frames 5',
   'click =Play',
   'frames 10',
   'click =Pass & Play',
@@ -50,7 +48,7 @@ lines.push('frames 30');
 lines.push('save passplay-results');
 lines.push('expect Score breakdown');
 // The actions sit below the fold at 960 × 540: Tab scrolls them into view (Play again, then Leave).
-lines.push('key Tab 1', 'frames 3', 'key Tab 1', 'frames 5', 'save passplay-leave', 'key Enter 1', 'frames 5');
+lines.push('save passplay-leave', 'click =Leave', 'frames 5');
 lines.push('until 300 Learn the rules');
 writeFileSync(new URL('../tests/native/passplay.play', import.meta.url), lines.join('\n') + '\n');
 console.log(`tests/native/passplay.play: ${plies} plies, ${winner} wins`);

@@ -1,8 +1,6 @@
 # Pass & Play: a whole duel on the semantic board, to the results (tools/gen-play.mjs).
 until 600 Crown Draughts
 frames 20
-click No thanks
-frames 5
 click =Play
 frames 10
 click =Pass & Play
@@ -276,11 +274,7 @@ until 600 Ivory wins
 frames 30
 save passplay-results
 expect Score breakdown
-key Tab 1
-frames 3
-key Tab 1
-frames 5
 save passplay-leave
-key Enter 1
+click =Leave
 frames 5
 until 300 Learn the rules

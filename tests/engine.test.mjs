@@ -14,6 +14,73 @@ function custom(ruleset, pieces, turn = 0, seed = 7) {
   return createGame({ ruleset, seed, setup: { pieces, turn } });
 }
 
+test('Russian kings promote during a capture and Brazilian men finish the move before promotion', () => {
+  const pieces = [p(0, 5, 0), p(1, 6, 1), p(1, 5, 4)];
+  const russian = custom('russian', pieces);
+  const brazilian = custom('brazilian', pieces);
+  const russianMoves = legalActions(russian);
+  assert.ok(russianMoves.length > 1);
+  assert.ok(russianMoves.every((move) => move.captures.length === 2 && move.crowns));
+  assert.deepEqual(legalActions(brazilian).map((move) => [move.path, move.crowns]), [[[[7, 2]], true]]);
+  assert.equal(apply(russian, russianMoves[0]).pieces[0].crowned, true);
+});
+
+test('Brazilian draughts requires a maximum capture while Russian draughts leaves a choice', () => {
+  const pieces = [p(0, 2, 3), p(1, 3, 4), p(1, 5, 6), p(1, 3, 2)];
+  assert.deepEqual(new Set(legalActions(custom('russian', pieces)).map((move) => move.captures.length)), new Set([2, 1]));
+  assert.ok(legalActions(custom('brazilian', pieces)).every((move) => move.captures.length === 2));
+});
+
+test('Turkish draughts starts on full ranks and requires orthogonal forward or sideways captures', () => {
+  const start = createGame({ ruleset: 'turkish' });
+  assert.equal(start.pieces.length, 32);
+  assert.deepEqual([...new Set(start.pieces.map((piece) => piece.r))], [1, 2, 5, 6]);
+  const state = custom('turkish', [p(0, 2, 3), p(1, 2, 4), p(1, 2, 6), p(1, 1, 3)]);
+  assert.deepEqual(legalActions(state).map((move) => move.path), [[[2, 5], [2, 7]]]);
+  const flying = custom('turkish', [p(0, 3, 1, true), p(1, 3, 4)]);
+  assert.deepEqual(legalActions(flying).map((move) => move.path), [[[3, 5]], [[3, 6]], [[3, 7]]]);
+});
+
+test('Frisian men capture along dark squares on the same row', () => {
+  const state = custom('frisian', [p(0, 3, 0), p(1, 3, 2), p(1, 3, 6)]);
+  assert.deepEqual(legalActions(state).map((move) => move.path), [[[3, 4], [3, 8]]]);
+});
+
+test('Antidraughts rewards losing the last piece, while a timed-out house still loses', () => {
+  const state = custom('anti', [p(0, 2, 3), p(1, 3, 4)]);
+  const over = apply(state, legalActions(state)[0]);
+  assert.equal(over.result.winner, 1);
+  assert.equal(over.result.reason, 'elimination');
+  const timeout = apply(state, { type: 'timeout', player: 0 });
+  assert.equal(timeout.result.winner, 1);
+});
+
+test('Pool and Thai start with Onyx, but only Thai kings must land just past the victim', () => {
+  assert.equal(createGame({ ruleset: 'pool' }).turn, 1);
+  const thai = createGame({ ruleset: 'thai' });
+  assert.equal(thai.turn, 1);
+  assert.equal(thai.pieces.length, 16);
+  const kings = [p(0, 2, 1, true), p(1, 4, 3)];
+  assert.deepEqual(legalActions(custom('thai', kings)).map((move) => move.path), [[[5, 4]]]);
+  assert.deepEqual(legalActions(custom('pool', kings)).map((move) => move.path), [[[5, 4]], [[6, 5]], [[7, 6]]]);
+});
+
+test('Spanish kings are the priority target while Italian men cannot capture kings', () => {
+  const pieces = [p(0, 2, 2), p(1, 3, 3, true), p(1, 3, 1)];
+  assert.deepEqual(legalActions(custom('spanish', pieces)).map((move) => move.captures), [[1]]);
+  assert.deepEqual(legalActions(custom('italian', pieces)).map((move) => move.captures), [[2]]);
+});
+
+test('Czech kings take priority and the Canadian court extends to l12', () => {
+  const state = custom('czech', [p(0, 2, 1), p(0, 5, 6, true), p(1, 3, 2), p(1, 4, 5)]);
+  assert.ok(legalActions(state).length > 0);
+  assert.ok(legalActions(state).every((move) => move.piece === 1));
+  const canada = createGame({ ruleset: 'canadian' });
+  assert.equal(canada.size, 12);
+  assert.equal(canada.pieces.length, 60);
+  assert.equal(squareName(11, 11), 'l12');
+});
+
 // ---------------------------------------------------------------------------
 test('initial positions: counts and playable squares', () => {
   const duel = createGame({ ruleset: 'duel', seed: 1 });

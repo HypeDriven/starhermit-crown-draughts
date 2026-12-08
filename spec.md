@@ -2,9 +2,9 @@
 
 **Pitch:** carved-stone draughts in a royal garden — mandatory captures, chain jumps and crowning on an 8×8 duel court, a 10×10 grand court, or a four-house 10×10 melee, against a deterministic alpha-beta AI, a friend on the same device, or a hosted table.
 **Genre:** turn-based abstract board strategy. **Players:** 1 (vs AI), 2–4 pass-and-play, 2–4 hosted. **Session:** 2–5 min per lesson, 3–10 min per journey stage, 5–25 min per full game.
-**Platforms:** a StarHermit engine script game (engine 1.55.0, host API 1.55): played natively by the StarHermit client and in desktop and mobile browsers (portrait and landscape) by the engine's web runtime; keyboard, mouse, touch and gamepad.
+**Platforms:** a StarHermit engine script game (engine 1.59.0, host API 1.59) for the native client and desktop and mobile browsers in portrait and landscape. Supports keyboard, mouse, touch and gamepad.
 **Rendering:** the royal garden and the board on `starhermit:scene` (three.js-like; procedural geometry, baked grey factor maps for the stone, grass and hedge, no external 3D assets); menus, HUD and a fully playable semantic board on `starhermit:ui`.
-**Version:** `starhermit.txt` declares `version=1.0.0`, `content-version=1`, `launch=index.html` (the engine's web loader), `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, `engine.capabilities=platform,storage,clipboard`, `server=server.js`, `cover=cover.jpg`.
+**Version** `starhermit.txt` declares `version=1.0.0`, `content-version=1`, `launch=index.html` (the engine's web loader), `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.59.0`, `engine.minor=59`, `engine.capabilities=platform,storage,clipboard`, `server=server.js`, `cover=cover.jpg`, and `favicon=favicon.png`.
 
 | Path | Responsibility |
 |---|---|
@@ -64,11 +64,13 @@ All rules below live in `js/rules/engine.js` unless noted.
 | `grand` | Grand Court | 10×10 | 2 | 4 | 20 | 100 plies |
 | `melee` | Royal Melee | 10×10 | 4 | 2 | 6 | 140 plies |
 
-Only dark squares (`isPlayable`: `(r + c) & 1 === 1`) are used. In two-player courts house 0 (ivory) advances up the rows, house 1 (onyx) down. In melee the houses advance south→north (ivory), west→east (jade), north→south (onyx), east→west (ember) (`playerDef`), each from a 2-row strip across columns 2–7; turn order is seat order 0→1→2→3, skipping eliminated houses (`advanceTurn`).
+These three house rulesets use dark squares. House 0 (ivory) advances up the rows and house 1 (onyx) down. In melee the houses advance south→north (ivory), west→east (jade), north→south (onyx), east→west (ember) (`playerDef`), each from a 2-row strip across columns 2–7. Turn order is seat order 0→1→2→3, skipping eliminated houses (`advanceTurn`).
+
+Practice, Pass & Play, and hosted tables also offer named variants: Russian, Brazilian, Turkish, Frisian, Antidraughts, Pool, Spanish, Italian, Canadian, Czech, and Thai. The selected ruleset determines playable squares, king travel, capture directions and priority, when captured pieces are removed, and when promotion takes effect. The game applies its own automatic draw limits where applicable. [IDF draughts-64 rules](https://idf64.org/rules-of-the-game/) · [FMJD Draughts Atlas](https://www.fmjd.org/variants/) · [FMJD Turkish rules](https://www.fmjd.org/index.php?p=turkish) · [World Frisian Draughts Federation rules](https://frisiandraughts.com/frisian%20draughts/rules) · [Lidraughts Antidraughts rules](https://lidraughts.org/variant/antidraughts) · [Italian Draughts Federation rules](https://www.fid.it/regolamenti/capo1.htm)
 
 **Entities.** `state.pieces[]` = `{ id, owner, r, c, crowned, captured }`; `state.players[]` = `{ id, name, kind: 'human'|'ai', axis, dir, color, eliminated }`; `state.turn`, `state.ply` (monotonic), `state.sinceProgress`, `state.rep` (position → count), `state.pendingDraw`, `state.phase: 'active'|'over'`, `state.result`, `state.streams { rules, decor, av }`, `state.log`, `state.invalids`, `state.meta { contentId, contentVersion, createdAtUtc }`.
 
-**Legal actions (`legalActions`).**
+**Legal actions for the original three house rulesets (`legalActions`).**
 - A man steps one square diagonally forward (`moveDirs`); a crowned piece steps one square along any of the four diagonals. There are no flying kings.
 - A capture jumps an adjacent enemy onto the empty square directly beyond. Men and crowns capture in all four diagonal directions (`genCapturesForPiece` iterates `DIAGS`).
 - If any capture exists for the side to move, only capture actions are returned; quiet moves are never offered alongside captures.
@@ -91,16 +93,28 @@ Only dark squares (`isPlayable`: `(r + c) & 1 === 1`) are used. In two-player co
 
 | level | depth | time | noise | blunder | rating |
 |---|---|---|---|---|---|
+| Beginner | 1 | 80 ms | ±115 | 50 % random move | 600 |
 | Novice | 2 | 120 ms | ±70 | 22 % random move | 800 |
 | Apprentice | 4 | 300 ms | ±28 | 7 % | 1050 |
 | Adept | 6 | 650 ms | ±8 | 2 % | 1350 |
 | Master | 9 | 1300 ms | 0 | 0 | 1650 |
+| Grandmaster | 11 | 1750 ms | 0 | 0 | 1950 |
 
 In melee the evaluation scores only the mover against the next house in turn order. The AI thinks after a 350–650 ms pause (`config.aiDelayMs` overrides).
 
 **Undo and hints (`Session`).** Undo is available in `practice`, `lesson` and `journey` unless the content sets `noUndo`; it rewinds to the last point where a human is to move, retiring the rolled-back command ids. Hint runs `hintAction` (depth 5, 400 ms, seed `rules ^ 0x51f15e`), selects the suggested piece and toasts its description. Either counts as an assist, which costs the third journey star.
 
 ## 4. Modes and progression
+
+Live hosted tables can use untimed play, Bullet (1 minute), Blitz (3 minutes), Rapid (10 minutes), Classical (30 minutes), or the 90-second per-turn deadline. Each named speed gives each house its own total time. The server charges only the house to move and settles expired clocks before accepting a late move.
+
+Public matchmaking seats two signed-in players for a rated 8×8 Rapid game. The server assigns the houses, updates both players' Elo, and awards three points for a win and one for a draw to each of the two league boards. The weekly board starts a new period at midnight UTC on Monday. The monthly board starts a new period at midnight UTC on the first of the month.
+
+Correspondence uses a two-player friend invite and an unranked 8×8 game. Each turn has a new 24-hour deadline. The waiting player can privately save up to eight conditional replies, each tied to a legal predicted move and the current position. A matching opponent move triggers its reply on the server, then the remaining saved replies clear. The match can be reopened by either player, and an expired turn is adjudicated on reconnect when both players were offline.
+
+**Hosted events.** The host invites a private field to a 5-, 10-, or 20-minute 8×8 event. Arena runs with three to eight players. Available players are paired again as games end, prioritizing those who have waited longest and opponents they have met less often. A win earns two points and a draw one. The event ranks by points, then wins. Unfinished boards at the event deadline earn no points.
+
+Simul starts with one host and two to four guests. The host plays a separate board against every guest and can switch from the event board list. Each board keeps its position and move log across switches and reconnections. An event ends when the simul's boards finish or its timer expires. Neither event mode changes regular hosted ratings.
 
 `native/screens.ts` `MODES` exposes seven modes on the "Choose your court" screen; the title screen adds Resume, Daily and Journey shortcuts.
 
@@ -125,6 +139,12 @@ In melee the evaluation scores only the mover against the next house in turn ord
 **Challenges (`js/content/challenges.js`).** Ten authored: Sprint Crown (win ≤48 plies), Blitz Garden (90 s clocks), Surgical Strike (five-ply puzzle, no undo/hints), Thin Ice, Cornered (two pieces down), Trial of Crowns (crowns only), Royal Rumble (local melee), Perfection (lose ≤2 pieces), The Long Game (grand vs Adept), Master Trial. Constraints (`clockMs`, `noUndo`, `noHints`, `localMultiplayer`) and goals (`maxPlies`, `maxLost`) are read by `Session`, never hard-coded.
 
 **Achievements (`js/content/achievements.js`).** Stable lowercase keys, evaluated idempotently from progress: `first_completion`, `mechanic_mastery` (all 8 lessons), `sustained_streak` (5 daily wins), `difficult_milestone` (ch6-s8), `long_term_goal` (100 rounds), `first_crown`, `triple_chain`, `master_beaten`.
+
+**Tactics.** The pool contains 96 positions across six rulesets in three difficulty bands. Each position has a unique engine choice. The picker samples positions near the player's puzzle rating and avoids recently played positions. Correct and incorrect first attempts update that separate rating, starting at 1000.
+
+**Editor, studies and engine review.** The board editor supports two-player rulesets and lets players set the pieces and side to move, start an unranked AI game, or save the position as a custom puzzle. After a game, engine review steps through the line, compares each move with the engine's preferred continuation, and filters for missed chances. A saved study keeps the opening position and its playable line in the device's library. Players can copy a study or paste it into the import field.
+
+**Portable Draughts Notation.** Results can save a `.pdn` file through the runtime. Studies can open a file and replay the first game's legal main line. Standard game types use the PDN board numbering and setup tags. Crown's house rules, including four-house Royal Melee, use custom game-type numbers and extension tags. [PDN 3 GameType](https://wiegerw.github.io/pdn/gametype.html) · [PDN 3 FEN](https://wiegerw.github.io/pdn/fen.html)
 
 ## 5. Controls and interaction
 
@@ -173,9 +193,21 @@ overlays: pause · settings · profile · help · confirm dialogs · session exp
 
 **Wide windows (≥1024 logical px, not short landscape).** Scene full-bleed. Top bar: objective title and subtitle left; turn banner (house-coloured bar), clocks, thinking indicator and Pause right. Left rail (250 px): lesson coach, Progress card (par, move limit, piece cap, draw clock), Moves log (scrolls to its end). Right rail (230 px): Actions (Undo, Hint, Offer draw, Resign, Camera, HTML board), Houses (house dot, name, pieces and crowns, active highlight), Chat when hosted. Menus are centred scrolling columns (title 420, modes 960, setups 560 px at most) over the live scene, vertically centred when shorter than the window. Left-handed mode swaps the rails and mirrors the tray.
 
-**Compact windows (narrower than 1024, or under 560 tall in landscape).** Rails become drawers opened by the tray's Info and Actions (they scroll when taller than the room between the top bar and the tray); the bottom tray holds Info, Undo, Hint, Draw, Pause, Actions (wrapping into rows); the lesson coach docks under the top bar (top-left in short landscape).
+**Compact windows (narrower than 1024, or under 560 tall in landscape).** Rails become drawers opened by the tray's Info and Actions (they scroll when taller than the room between the top bar and the tray); the bottom tray holds Info, Undo, Hint, Actions (the Actions drawer holds Offer draw, Resign, Camera and HTML board; Pause stays in the top bar); the lesson coach docks under the top bar (top-left in short landscape).
 
-**Upright phones (narrower than 760).** The tray takes two rows; the turn banner wraps between the title and Pause; mode cards show name and meta only; the journey grid is 4 columns; the title scales as the browser build's `clamp(2.4rem, 7vw, 4.4rem)`; clocks move under the top bar. The camera rig pulls back with `fitScale` so the whole board fits any aspect.
+**Upright phones (narrower than 760).** The turn banner wraps between the title and Pause; mode cards show name and meta only; the journey grid is 4 columns; the title scales as the browser build's `clamp(2.4rem, 7vw, 4.4rem)`; clocks move under the top bar. In windows narrower than 1.2:1 the camera looks down more steeply and stands where the board spans the window width; haze thins as the camera moves back so the pieces stay clear.
+
+**Title and first run.** The title screen leads with **Quick game** (one tap into an unranked 8×8 round against the Beginner), then Play, Daily Court, Journey and Learn; windows under 560 tall leave out the emblem and tagline. Practice preselects the Beginner. The results card lists only non-zero score rows. The anonymous-stats question sits at the foot of the results card, never before the first game.
+
+**Following play.** With one person at the screen the turn banner reads "Your turn". When a capture is forced, the pieces that can jump carry pulsing red rings and "You must jump!" shows under the top bar until one is selected; a two-house game also counts "Taken · Lost" there. The last move is marked by amber squares (faint where it left, strong where it landed) and captured pieces are knocked off the side of the board. Tapping the board closes an open drawer. Both flat boards (semantic and study) draw rank 1 at the bottom, as the 3D view does, and Up moves the cursor away from the player.
+
+**Lesson and result copy.** Long lesson titles wrap beside the turn banner and Pause; the results facts read "Turns: {n}". Wide short windows (landscape phones) pull the camera closer so the board fills the height.
+
+**Opponent reactions.** In a two-house round against the AI (outside lessons) the opponent answers each jump and crowning with a short toast. The engine review's move list marks missed chances with `?` and large ones with `??`.
+
+**Review and sideways phones.** The engine review lists every move (filterable to misses), marks the engine's move from and to squares, and opens on the costliest move once analysed. Windows under 560 tall show the jump call and tally in the top bar and view the board from a steeper angle. Learn and Journey headings sit on a dark plate.
+
+**Hints and wide review.** A hint selects the piece and rings its destination. Windows at least 1100 wide show the review board and its move list side by side; each miss carries the evaluation swing in pieces. A player who resigns reads "You resigned."
 
 **Sizes.** Everything is laid out in logical pixels from the runtime's interface scale (`ui.preferences().scale`, the player's interface and text size included) within the window's safe area; long text wraps (`ui.paragraph`); dialogs scroll their body inside 86 % of the window with the action row pinned. Must never be cut off: the turn banner, Pause, the whole board, the tray, the results headline and total row, the lesson coach text and Continue button, dialog action rows.
 
@@ -287,7 +319,7 @@ The game is a StarHermit engine script game; all platform I/O goes through the r
 - **Hosted tables (realtime rooms, refereed by `server.js`):** `native/platform.ts` `roomsAdapter` gives `js/core/hosted.js` the platform surface. Lobby: the host `rooms.create`s (one team, a seat per house, metadata with the ruleset and optional turn deadline, no AI backfill) and `rooms.open`s when listed; the table room lists friends (`friends.list`, online first, display names) with an Invite button each (`rooms.invite`). Guests `rooms.quickJoin` or accept an incoming invite (`rooms.invites`, `rooms.acceptInvite`). The room's socket (`rooms.connect`) carries only the roster (seats, status, `gameSessionId`). The room starts when every seat is taken or when the host presses Start (`rooms.start`); the platform then binds a session to it, and `server.js` referees the round: every client opens that session's game socket (`connectGame`), sends `{ type: 'act', action }` / `{ type: 'chat', text }` / `{ type: 'sync' }` commands, and replays the `{ type: 'table' }` broadcasts (the seats and the move log) through the same rules, animating the new entries. The script seats the roster in order, checks every command against the rules for the seat of the sender the platform names (payload seats and players are ignored, clients cannot send timeouts or results), plays empty seats (a one-ply greedy house, one move per tick, 600 ms after its turn begins), answers a draw offer when every other house is the AI, times out the player to move after the optional deadline (90 s from the setup, clamped to 30 s–10 min), forfeits a player who leaves the room (and abandons the round when everyone does), and ends it with `result` (stored on the room, which then closes): `{ kind: win | draw | abandoned, winner, winnerUserId, reason, ruleset, plies, elapsedMs, ranked, seats }`. With at least two humans seated the round is ranked: the winner's running total goes to the `hosted-wins` board (`scores`), and a two-human two-house table moves both Elo ratings (`eloUpdates`, kept in `playerStates`). A room that starts without its session (the script failed) is unavailable; a round never runs on a client.
 - **Leaderboard:** signed in, every finished solo round against the AI (Journey, Daily, Practice, Challenge — not lessons, Pass & Play or hosted tables) posts the breakdown total through `server.js` (a practice session whose game socket carries `{ type: 'result', scores: { 'high-score': n } }`; the script range-checks it and posts it to the `high-score` board: integer, higher is better, 0–20,000 — `hosted-wins` cannot be posted), and the results show "Leaderboard rank: #N" (or posted / not posted).
 - **Runtime features:** sound, graphics, language, controls, text size, high contrast, reduced motion, bug reports and the account are the runtime's Options (F1); Settings links to them ("StarHermit Options").
-- **Not used:** platform achievements (achievements, solo ratings and mastery are progress), voice rooms, matchmaking queues, session invites. The anonymous-stats consent is kept, but nothing is transmitted (there is no telemetry endpoint).
+- **Public play:** the `duel` matchmaking queue starts an authoritative Rapid game for two signed-in players. Both period boards are provisioned from `leaderboards.json`. The anonymous-stats consent stays on the device.
 
 ## 12. Technical architecture
 
@@ -355,9 +387,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.59.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.59.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -371,4 +403,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+The renderer can reuse the window pass’s opaque depth buffer for the board and garden when their materials do not sample scene depth. Auto graphics on Engine 1.59 starts from the runtime’s device recommendation or local detection and adapts to the selected graphics mode.

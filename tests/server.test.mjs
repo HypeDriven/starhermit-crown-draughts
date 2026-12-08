@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ScriptSession, declarations } from './fake-platform.mjs';
-import { legalActions, scoreBreakdown } from '../js/rules/engine.js';
+import { apply, legalActions, scoreBreakdown } from '../js/rules/engine.js';
 import { replayTable } from '../js/core/hosted.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -39,6 +39,8 @@ test('the RULES block is the current js/rules and the boards match leaderboards.
   const d = declarations();
   assert.deepEqual(d.BOARDS, boards);
   assert.equal(d.tickRateHz, 1);
+  assert.ok(d.persistent);
+  assert.deepEqual(d.queues, [{ key: 'duel', teams: 2, teamSize: 1 }]);
   const manifest = readFileSync(ROOT + 'starhermit.txt', 'utf8');
   assert.match(manifest, /^server=server\.js$/m);
 });
@@ -215,10 +217,96 @@ test('the turn deadline times out the player to move (clamped to at least 30 s)'
   assert.equal(none.result, null, 'no deadline without one in the metadata');
 });
 
+test('a Bullet table spends each house’s clock only on its own turns', () => {
+  const s = table({ metadata: { clockMs: 60000 } });
+  const play = () => s.send(seatUser(s, game(s).turn), { type: 'act', action: moveOf(legalActions(game(s))[0]) });
+  assert.deepEqual(s.last(A).clocks, [60000, 60000]);
+  s.tick(25000);
+  assert.ok(play().ok);
+  assert.deepEqual(s.last(A).clocks, [35000, 60000]);
+  assert.equal(s.last(A).clockAt, s.now);
+  s.tick(10000);
+  assert.ok(play().ok);
+  assert.deepEqual(s.last(B).clocks, [35000, 50000]);
+  s.now += 35000;
+  assert.ok(play().ok, 'the late command settles the timeout');
+  assert.equal(s.result.reason, 'timeout');
+  assert.equal(s.result.winner, 1);
+  assert.deepEqual(s.last(B).clocks, [0, 50000]);
+});
+
 test('an unknown ruleset falls back to the duel; roster order seats the houses', () => {
   const s = table({ ruleset: 'chess', humans: [B, A] });
   assert.equal(s.state.ruleset, 'duel');
   assert.deepEqual(s.state.seats.map((x) => x.userId), [B, A]);
+});
+
+test('rated matchmaking seats two humans and gives league points in both UTC periods', () => {
+  const players = [{ id: A, name: 'Ada' }, { id: B, name: 'Bram' }];
+  const matchmaking = { queue: 'duel', teams: 2, teamSize: 1 };
+  const play = (now, playerStates = {}) => {
+    const s = new ScriptSession({ players, matchmaking, now, playerStates });
+    assert.ok(s.create().ok);
+    assert.equal(s.state.summary.turnPlayerId, A);
+    assert.deepEqual(s.last(A).clocks, [600000, 600000]);
+    const move = moveOf(legalActions(s.state.game)[0]);
+    assert.equal(s.send(B, { type: 'act', action: move }).error, 'not-your-turn');
+    assert.ok(s.send(A, { type: 'act', action: move }).ok);
+    const reply = moveOf(legalActions(s.state.game)[0]);
+    assert.ok(s.send(B, { type: 'act', action: reply }).ok);
+    assert.ok(s.send(B, { type: 'act', action: { type: 'resign' } }).ok);
+    assert.equal(s.result.winnerUserId, A);
+    assert.equal(s.state.summary.status, 'finished');
+    assert.ok(s.eloUpdates[0][A] > 1200);
+    return s;
+  };
+  const sunday = play(Date.UTC(2026, 10, 29));
+  assert.equal(sunday.scores[0]['weekly-league'][A], 3);
+  assert.equal(sunday.scores[0]['monthly-league'][B], 0);
+  const monday = play(Date.UTC(2026, 10, 30), sunday.playerStates);
+  assert.equal(monday.scores[0]['weekly-league'][A], 3);
+  assert.equal(monday.scores[0]['monthly-league'][A], 6);
+  const december = play(Date.UTC(2026, 11, 1), monday.playerStates);
+  assert.equal(december.scores[0]['weekly-league'][A], 6);
+  assert.equal(december.scores[0]['monthly-league'][A], 3);
+});
+
+test('correspondence resumes with private conditional replies and a fresh day per move', () => {
+  const s = new ScriptSession({ players: [{ id: A, name: 'Ada' }, { id: B, name: 'Bram' }] });
+  const day = 86400000;
+  assert.ok(s.create().ok);
+  assert.equal(s.state.summary.deadline, s.now + day);
+  assert.equal(s.last(A).correspondence, true);
+  const [expected, other] = legalActions(s.state.game);
+  const reply = legalActions(apply(s.state.game, expected))[0];
+  const plan = { type: 'premove', ply: 0, forecast: moveOf(expected), reply: moveOf(reply) };
+  assert.equal(s.send(A, plan).error, 'not-waiting');
+  assert.equal(s.send(B, { ...plan, ply: 1 }).error, 'position-changed');
+  assert.ok(s.send(B, plan).ok);
+  assert.equal(s.state.game.ply, 0);
+  assert.equal(s.last(A, 'replies'), null);
+  assert.equal(s.last(B, 'replies').choices.length, 1);
+  s.tick(day - 1);
+  assert.ok(s.send(B, { type: 'sync' }).ok);
+  assert.equal(s.last(B, 'replies').choices.length, 1);
+  assert.ok(s.send(A, { type: 'act', action: moveOf(expected) }).ok);
+  assert.equal(s.state.game.ply, 2);
+  assert.equal(s.state.game.turn, 0);
+  assert.equal(s.state.summary.deadline, s.now + day);
+  assert.equal(s.last(B, 'replies').choices.length, 0);
+  assert.equal(replayTable(s.last(B)).ply, 2);
+  s.tick(day);
+  assert.equal(s.result.reason, 'timeout');
+  assert.equal(s.result.winnerUserId, B);
+  assert.equal(s.scores.length, 0);
+
+  const different = new ScriptSession({ players: s.players });
+  different.create();
+  different.send(B, plan);
+  different.send(A, { type: 'act', action: moveOf(other) });
+  assert.equal(different.state.game.ply, 1);
+  assert.equal(different.state.game.turn, 1);
+  assert.equal(different.last(B, 'replies').choices.length, 0);
 });
 
 test('practice sessions post a range-checked solo total (and nothing else)', () => {

@@ -20,7 +20,7 @@
 //   ray with the board's top plane.
 // - Timers (the crowning focus) run on the frame clock, not setTimeout.
 import {
-  ACESFilmicToneMapping, AmbientLight, BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, Color,
+  ACESFilmicToneMapping, AmbientLight, BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, PlaneGeometry, Color,
   ConeGeometry, CylinderGeometry, DataTexture, DirectionalLight, DoubleSide, SRGBColorSpace, TextureLoader, Euler, FogExp2, Group, HemisphereLight,
   IcosahedronGeometry, InstancedMesh, LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial,
   MeshPhysicalMaterial, MeshStandardMaterial, OrthographicCamera, PMREMGenerator, PerspectiveCamera, Plane, Points, PointsMaterial,
@@ -180,7 +180,7 @@ function build(): void {
 // ------------------------------------------------------------------ the board
 const PIECE_COLORS: Record<string, { color: number; rough: number }> = {
   ivory: { color: 0xece2c8, rough: 0.5 },
-  onyx: { color: 0x4c5468, rough: 0.4 },
+  onyx: { color: 0x7d93cc, rough: 0.32 },
   jade: { color: 0x54a078, rough: 0.45 },
   ember: { color: 0xc05c40, rough: 0.48 },
 };
@@ -206,7 +206,7 @@ class BoardView {
   slab!: Mesh; frame!: Mesh; railN!: Mesh; railS!: Mesh; railE!: Mesh; railW!: Mesh;
   ornaments = new Group();
   selRing!: Mesh; hoverRing!: Mesh; lastFrom!: Mesh; lastTo!: Mesh;
-  ghosts!: InstancedMesh; ghostMat!: MeshBasicMaterial; captureRings!: InstancedMesh;
+  ghosts!: InstancedMesh; ghostMat!: MeshBasicMaterial; captureRings!: InstancedMesh; forcedRings!: InstancedMesh; forcedMat!: MeshBasicMaterial;
   cellsLight: InstancedMesh | null = null; cellsDark: InstancedMesh | null = null;
   cellMats: LitMat[] = [];
   pieceMeshes = new Map<string, InstancedMesh>();
@@ -266,10 +266,11 @@ class BoardView {
     this.hoverRing.rotation.x = -PI / 2;
     this.hoverRing.position.y = 0.105;
     this.hoverRing.visible = false;
-    const discGeo = new CircleGeometry(0.2, 24);
-    const discMat = new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, depthWrite: false });
-    this.lastFrom = new Mesh(discGeo, discMat);
-    this.lastTo = new Mesh(discGeo, discMat);
+    // The last move: amber squares under where it left (faint) and landed.
+    const lastGeo = new PlaneGeometry(0.96, 0.96);
+    const lastMat = (opacity: number): MeshBasicMaterial => new MeshBasicMaterial({ color: 0xffa030, transparent: true, opacity, side: DoubleSide, depthWrite: false, fog: false });
+    this.lastFrom = new Mesh(lastGeo, lastMat(0.3));
+    this.lastTo = new Mesh(lastGeo, lastMat(0.55));
     for (const m of [this.lastFrom, this.lastTo]) { m.rotation.x = -PI / 2; m.position.y = 0.103; m.visible = false; }
     this.ghostMat = new MeshBasicMaterial({ color: 0xa8e890, transparent: true, opacity: 0.85, depthWrite: false, map: discTex });
     this.ghosts = new InstancedMesh(new CircleGeometry(0.15, 20), this.ghostMat, 40);
@@ -277,7 +278,11 @@ class BoardView {
     this.captureRings = new InstancedMesh(new RingGeometry(0.36, 0.44, 28),
       new MeshBasicMaterial({ color: 0xff9a5c, transparent: true, opacity: 0.9, side: DoubleSide, depthWrite: false }), 16);
     this.captureRings.count = 0;
-    for (const m of [this.selRing, this.hoverRing, this.lastFrom, this.lastTo, this.ghosts, this.captureRings]) { m.noAO = true; this.group.add(m); }
+    // Pieces that have to jump this turn.
+    this.forcedMat = new MeshBasicMaterial({ color: 0xff4a2a, transparent: true, opacity: 0.95, side: DoubleSide, depthWrite: false, fog: false });
+    this.forcedRings = new InstancedMesh(new RingGeometry(0.4, 0.5, 32), this.forcedMat, 24);
+    this.forcedRings.count = 0;
+    for (const m of [this.forcedRings, this.selRing, this.hoverRing, this.lastFrom, this.lastTo, this.ghosts, this.captureRings]) { m.noAO = true; this.group.add(m); }
   }
 
   buildFor(state: State): void {
@@ -304,7 +309,8 @@ class BoardView {
     this.cellMats = [lightMat, darkMat];
     const cellGeo = new BoxGeometry(0.955, 0.09, 0.955);
     const lightCells: [number, number][] = [], darkCells: [number, number][] = [];
-    for (let r = 0; r < s; r++) for (let c = 0; c < s; c++) (((r + c) & 1) === 1 ? darkCells : lightCells).push([r, c]);
+    const parity = state.ruleset === "spanish" || state.ruleset === "italian" ? 0 : 1;
+    for (let r = 0; r < s; r++) for (let c = 0; c < s; c++) (((r + c) & 1) === parity ? darkCells : lightCells).push([r, c]);
     const mkCells = (list: [number, number][], mat: LitMat, raised: boolean): InstancedMesh => {
       const im = new InstancedMesh(cellGeo, mat, Math.max(1, list.length));
       const m4 = new Matrix4();
@@ -418,7 +424,10 @@ class BoardView {
         const cv = this.pieces.get(cid);
         if (!cv) continue;
         const x = cv.x, z = cv.z;
-        this.tween(cv, { lift: 0.5, scale: 0.01 }, 0.3, easeInOutCubic, 0.05, () => { cv.visible = false; });
+        // A taken piece is knocked high off the side of the board.
+        const away = (cv.x < 0 ? -1 : 1) * (this.size / 2 + 1.2);
+        if (!reducedMotion) this.tween(cv, { x: away, lift: 2.2 }, 0.6, easeInOutCubic, 0.1);
+        this.tween(cv, { scale: 0.01 }, 0.6, (t) => t * t * t, 0.1, () => { cv.visible = false; });
         fx?.capture(x, 0.12, z, PIECE_COLORS[cv.color]?.color ?? 0xcfc4a4);
       }
       const last = action.path[action.path.length - 1];
@@ -469,6 +478,18 @@ class BoardView {
     this.captureRings.instanceMatrix.needsUpdate = true;
   }
 
+  setForced(cells: { r: number; c: number }[]): void {
+    const m = new Matrix4();
+    let n = 0;
+    for (const cell of cells) {
+      if (n >= 24) break;
+      const w = this.cellToWorld(cell.r, cell.c);
+      this.forcedRings.setMatrixAt(n++, m.makeRotationX(-PI / 2).setPosition(w.x, 0.108, w.z));
+    }
+    this.forcedRings.count = n;
+    this.forcedRings.instanceMatrix.needsUpdate = true;
+  }
+
   setHover(cell: { r: number; c: number } | null): void {
     if (cell) { const w = this.cellToWorld(cell.r, cell.c); this.hoverRing.position.set(w.x, 0.105, w.z); this.hoverRing.visible = true; }
     else this.hoverRing.visible = false;
@@ -493,6 +514,7 @@ class BoardView {
       v.renderLift = v.selected ? 0.22 + 0.04 * pulse : v.lift;
       if (v.selected) this.selRing.position.set(v.x, 0.105, v.z);
     }
+    this.forcedMat.opacity = reducedMotion ? 0.95 : 0.7 + Math.sin(elapsed * 6) * 0.3;
     this.ghostMat.opacity = 0.65 + Math.sin(elapsed * 1000 / 300) * 0.2;
     // Slow glint on the gold crowns (feeds bloom); steady under reduced motion.
     const glint = reducedMotion ? 0 : Math.max(0, Math.sin(elapsed * 1000 / 900)) ** 6;
@@ -917,7 +939,18 @@ const rig = {
     this.dist.update(dt); this.height.update(dt); this.lookX.update(dt); this.lookZ.update(dt); this.azimuth.update(dt);
     this.idleT += dt;
     const az = this.azimuth.x, fit = this.fitScale || 1;
-    const d = this.dist.x * fit, h = this.height.x * (0.9 + 0.35 * fit);
+    // Landscape: the preset, pulled in so the board fills the window. Narrow
+    // windows: a steeper view, far enough that the board spans the width.
+    let radius = Math.hypot(this.dist.x, this.height.x), pitch = Math.atan2(this.height.x, this.dist.x);
+    const narrow = Math.min(1, Math.max(0, (1.3 - camera.aspect) / 0.6));
+    const wide = (this.size / 2 + 0.75) / (Math.tan((FRAMING.fov * Math.PI) / 360) * camera.aspect);
+    pitch = Math.max(pitch, pitch + (1.12 - pitch) * narrow);
+    // Sideways phones look down more steeply, so far squares stay tappable.
+    if (camera.aspect > 1.8) pitch = Math.max(pitch, 0.95);
+    radius = Math.max(radius * (camera.aspect > 1.8 ? 0.76 : 0.86), fit > 1 ? wide : 0);
+    const d = radius * Math.cos(pitch), h = radius * Math.sin(pitch);
+    // The haze belongs to the garden behind the board: a pulled-back camera must not fade the pieces.
+    if (scene.fog) (scene.fog as FogExp2).density = (THEMES[themeId] || THEMES["royal-garden"]).fogDensity * Math.min(1, 15 / radius);
     this.tmp.set(Math.sin(az) * d, h, Math.cos(az) * d);
     if (!reducedMotion) {
       this.tmp.x += Math.sin(this.idleT * 0.23) * 0.05;
@@ -932,7 +965,7 @@ const rig = {
       if (s < 0.0005) this.shakeAmp = 0;
     } else this.shakeAmp = 0;
     camera.position.copy(this.tmp);
-    camera.lookAt(this.lookX.x, FRAMING.presets[this.preset]?.lookY ?? 0.2, this.lookZ.x - 0.4);
+    camera.lookAt(this.lookX.x, FRAMING.presets[this.preset]?.lookY ?? 0.2, this.lookZ.x + (camera.aspect > 1.8 ? 0.55 : -0.4));
   },
 };
 
@@ -1073,7 +1106,9 @@ export function roundEndFx(): void {
   rig.shake("big");
 }
 export function setSelection(pieceId: number | null, ghosts: { path: number[][]; captures: unknown[] }[] | null): void { board?.setSelection(pieceId, ghosts); }
+export function setForced(cells: { r: number; c: number }[]): void { board?.setForced(cells); }
 export function setHover(cell: { r: number; c: number } | null): void { board?.setHover(cell); }
+export function setBoardVisible(visible: boolean): void { if (board) board.group.visible = visible; }
 export function setCameraPreset(preset: string): void { rig.goTo(preset); }
 
 const _ray = new Raycaster();
@@ -1097,7 +1132,7 @@ export function update(dtRaw: number, width: number, height: number, paused: boo
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     // Narrow viewports pull back so the board always fits.
-    rig.fitScale = Math.min(2.6, Math.max(1, 1.42 / camera.aspect));
+    rig.fitScale = camera.aspect < 1.2 ? 2 : 1;
   }
   if (paused) { rig.update(0); return; }
   elapsed += dt;

@@ -31,8 +31,13 @@
     },
     ".tagline": {
       "text": {
-        "color": "$ink-dim",
-        "size": 17
+        "color": "$ink",
+        "size": 17,
+        "shadow": {
+          "y": 1,
+          "blur": 4,
+          "color": "#000000e6"
+        }
       }
     },
     ".note": {
@@ -163,7 +168,7 @@
       }
     },
     ".btn-ghost": {
-      "background": "#00000000",
+      "background": "#181c14b8",
       "hovered": {
         "background": "#38402e99"
       }
@@ -374,7 +379,10 @@
     ".topbar": {
       "background": {
         "type": "linear",
-        "stops": ["#0c0f0ad9", "#0c0f0a00"]
+        "stops": [
+          "#0c0f0ad9",
+          "#0c0f0a00"
+        ]
       },
       "padding": {
         "top": 8,
@@ -557,7 +565,10 @@
       "background": {
         "type": "linear",
         "angle": 0,
-        "stops": ["#0c0f0ae6", "#0c0f0a00"]
+        "stops": [
+          "#0c0f0ae6",
+          "#0c0f0a00"
+        ]
       },
       "padding": {
         "top": 8,
@@ -901,6 +912,11 @@
         "color": "$accent",
         "size": 20
       }
+    },
+    ".title-plate": {
+      "background": "#10140cbf",
+      "radius": 18,
+      "padding": 14
     }
   },
   "animations": {},

@@ -151,9 +151,76 @@ const RULESETS = {
     playersLabel: '2–4 players',
     description: 'Four houses strike from four sides of a 10×10 court. Last house standing wins.',
   },
+  international: {
+    id: 'international', name: 'International draughts', size: 10, playerCount: 2, homeRows: 4, drawPlies: 100,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true, priority: 'count',
+    description: 'Flying kings on a 10×10 board. Take the longest capture.',
+  },
+  english: {
+    id: 'english', name: 'English draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 80, first: 1,
+    playersLabel: '2 players', forwardCapture: true, promotion: 'stop',
+    description: 'Onyx starts. Men capture forward and kings move one square.',
+  },
+  russian: {
+    id: 'russian', name: 'Russian draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 120,
+    playersLabel: '2 players', flying: true, promotion: 'during', delayedCapture: true,
+    description: 'Flying kings, any complete capture, and promotion during a chain.',
+  },
+  brazilian: {
+    id: 'brazilian', name: 'Brazilian draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 120,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true, priority: 'count',
+    description: 'Flying kings on an 8×8 board. Take the longest capture.',
+  },
+  turkish: {
+    id: 'turkish', name: 'Turkish draughts', size: 8, playerCount: 2, homeRows: 2, drawPlies: 100,
+    playersLabel: '2 players', orthogonal: true, flying: true, promotion: 'end', priority: 'count',
+    description: 'Play on every square. Move and capture along rows and columns.',
+  },
+  frisian: {
+    id: 'frisian', name: 'Frisian draughts', size: 10, playerCount: 2, homeRows: 4, drawPlies: 100,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true, priority: 'frisian',
+    description: 'Capture diagonally, horizontally, or vertically. Take the most valuable chain.',
+  },
+  anti: {
+    id: 'anti', name: 'Antidraughts', size: 10, playerCount: 2, homeRows: 4, drawPlies: null,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true, priority: 'count', loseToWin: true,
+    description: 'Lose all your pieces or run out of legal moves to win.',
+  },
+  pool: {
+    id: 'pool', name: 'Pool checkers', size: 8, playerCount: 2, homeRows: 3, drawPlies: 80, first: 1,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true,
+    description: 'Onyx starts. Flying kings and backward captures, with free choice of a complete chain.',
+  },
+  spanish: {
+    id: 'spanish', name: 'Spanish draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 80, parity: 0,
+    playersLabel: '2 players', flying: true, forwardCapture: true, promotion: 'stop', delayedCapture: true, priority: 'quality',
+    description: 'Men capture forward. Take the most pieces, then the most kings.',
+  },
+  italian: {
+    id: 'italian', name: 'Italian draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 80, parity: 0,
+    playersLabel: '2 players', forwardCapture: true, cannotTakeKing: true, promotion: 'stop', delayedCapture: true, priority: 'italian',
+    description: 'Short kings, and only kings can capture another king.',
+  },
+  canadian: {
+    id: 'canadian', name: 'Canadian draughts', size: 12, playerCount: 2, homeRows: 5, drawPlies: 100,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true, priority: 'count',
+    description: 'Thirty pieces per house on a 12×12 board. Take the longest capture.',
+  },
+  czech: {
+    id: 'czech', name: 'Czech draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 80,
+    playersLabel: '2 players', flying: true, forwardCapture: true, promotion: 'stop', delayedCapture: true, priority: 'king',
+    description: 'Men capture forward. A king must take a capture if it can.',
+  },
+  thai: {
+    id: 'thai', name: 'Thai draughts', size: 8, playerCount: 2, homeRows: 2, drawPlies: 80, first: 1,
+    playersLabel: '2 players', flying: true, forwardCapture: true, closeLanding: true, promotion: 'stop',
+    description: 'Eight pieces per house. Flying kings land just behind a capture.',
+  },
 };
 
 const DIAGS = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+const ORTHOGONAL = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const FRISIAN_CAPTURES = DIAGS.concat([[2, 0], [-2, 0], [0, 2], [0, -2]]);
 const PLAYER_COLORS = ['ivory', 'onyx', 'jade', 'ember'];
 
 // ---------------------------------------------------------------------------
@@ -170,14 +237,16 @@ function playerDef(ruleset, i) {
   ][i];
 }
 
-function moveDirs(def, crowned) {
+function moveDirs(def, crowned, ruleset) {
+  if (ruleset?.orthogonal) return crowned ? ORTHOGONAL : [[def.dir, 0], [0, 1], [0, -1]];
   if (crowned) return DIAGS;
   if (def.axis === 'r') return [[def.dir, -1], [def.dir, +1]];
   return [[-1, def.dir], [+1, def.dir]];
 }
 
-function isPlayable(size, r, c) {
-  return r >= 0 && c >= 0 && r < size && c < size && ((r + c) & 1) === 1;
+function isPlayable(size, r, c, ruleset) {
+  const detail = RULESETS[ruleset];
+  return r >= 0 && c >= 0 && r < size && c < size && (!!detail?.orthogonal || ((r + c) & 1) === (detail?.parity ?? 1));
 }
 
 function isPromotionSquare(def, size, r, c) {
@@ -185,7 +254,7 @@ function isPromotionSquare(def, size, r, c) {
   return def.dir === +1 ? coord === size - 1 : coord === 0;
 }
 
-const COL_LETTERS = 'abcdefghij';
+const COL_LETTERS = 'abcdefghijkl';
 function squareName(r, c) {
   return `${COL_LETTERS[c]}${r + 1}`;
 }
@@ -198,14 +267,16 @@ function initialPieces(ruleset) {
   const size = ruleset.size;
   const pieces = [];
   let id = 0;
+  const margin = ruleset.orthogonal ? 1 : 0;
   for (let p = 0; p < ruleset.playerCount; p++) {
     const def = playerDef(ruleset, p);
     for (let a = 0; a < size; a++) {
       for (let b = 0; b < size; b++) {
         let r, c;
         if (ruleset.playerCount === 2) {
-          if (def.dir === +1) { if (a >= ruleset.homeRows) continue; r = a; }
-          else { if (a < size - ruleset.homeRows) continue; r = a; }
+          const distance = def.dir === 1 ? a : size - 1 - a;
+          if (distance < margin || distance >= ruleset.homeRows + margin) continue;
+          r = a;
           c = b;
         } else {
           if (a >= ruleset.homeRows) continue;
@@ -214,7 +285,7 @@ function initialPieces(ruleset) {
           if (mid > size - 3) continue;
           if (def.axis === 'r') { r = near; c = mid; } else { c = near; r = mid; }
         }
-        if (isPlayable(size, r, c)) pieces.push({ id: id++, owner: p, r, c, crowned: false, captured: false });
+        if (isPlayable(size, r, c, ruleset.id)) pieces.push({ id: id++, owner: p, r, c, crowned: false, captured: false });
       }
     }
   }
@@ -252,7 +323,7 @@ function createGame(opts = {}) {
     size: ruleset.size,
     seed,
     players, pieces,
-    turn: opts.setup?.turn ?? 0,
+    turn: opts.setup?.turn ?? ruleset.first ?? 0,
     ply: 0,
     sinceProgress: 0,
     rep: {},
@@ -284,7 +355,7 @@ function createGame(opts = {}) {
 function validateSetup(state) {
   const seen = new Set();
   for (const p of state.pieces) {
-    if (!isPlayable(state.size, p.r, p.c)) return `piece ${p.id} on unplayable square ${p.r},${p.c}`;
+    if (!isPlayable(state.size, p.r, p.c, state.ruleset)) return `piece ${p.id} on unplayable square ${p.r},${p.c}`;
     const key = p.r * state.size + p.c;
     if (seen.has(key)) return `two pieces share square ${p.r},${p.c}`;
     seen.add(key);
@@ -362,31 +433,139 @@ function genCapturesForPiece(state, board, piece, out) {
   board[startR * size + startC] = piece.id;
 }
 
+function genVariantCaptures(state, board, piece, ruleset, out) {
+  const size = state.size;
+  const owner = state.players[piece.owner];
+  const from = [piece.r, piece.c];
+  const path = [];
+  const captures = [];
+  board[piece.r * size + piece.c] = -1;
+
+  function search(r, c, king, previousR = 0, previousC = 0) {
+    const dirs = ruleset.orthogonal || (!king && ruleset.forwardCapture) ? moveDirs(owner, king, ruleset)
+      : ruleset.priority === 'frisian' ? FRISIAN_CAPTURES : DIAGS;
+    let continued = false;
+    for (const [dr, dc] of dirs) {
+      if (ruleset.orthogonal && dr === -previousR && dc === -previousC) continue;
+      let vr = r + dr, vc = c + dc;
+      if (!isPlayable(size, vr, vc, state.ruleset)) continue;
+      const flies = king && ruleset.flying;
+      if (flies) {
+        while (board[vr * size + vc] === -1) {
+          vr += dr; vc += dc;
+          if (!isPlayable(size, vr, vc, state.ruleset)) break;
+        }
+        if (!isPlayable(size, vr, vc, state.ruleset)) continue;
+      }
+      const index = vr * size + vc;
+      const victim = board[index];
+      if (victim < 0 || state.pieces[victim].owner === piece.owner || captures.includes(victim)) continue;
+      if (ruleset.cannotTakeKing && !king && state.pieces[victim].crowned) continue;
+      let tr = vr + dr, tc = vc + dc;
+      while (isPlayable(size, tr, tc, state.ruleset) && board[tr * size + tc] === -1) {
+        if (!ruleset.delayedCapture) board[index] = -1;
+        path.push([tr, tc]);
+        captures.push(victim);
+        const promotionSquare = !king && isPromotionSquare(owner, size, tr, tc);
+        if (promotionSquare && ruleset.promotion === 'stop') emit(tr, tc, king);
+        else search(tr, tc, king || (promotionSquare && ruleset.promotion === 'during'), dr, dc);
+        continued = true;
+        captures.pop();
+        path.pop();
+        board[index] = victim;
+        if (!flies || ruleset.closeLanding) break;
+        tr += dr; tc += dc;
+      }
+    }
+    if (!continued && captures.length) emit(r, c, king);
+  }
+  function emit(r, c, king) {
+    out.push({
+      type: 'move', piece: piece.id, from, path: path.slice(), captures: captures.slice(),
+      crowns: !piece.crowned && (king || isPromotionSquare(owner, size, r, c)),
+    });
+  }
+  search(piece.r, piece.c, piece.crowned);
+  board[piece.r * size + piece.c] = piece.id;
+}
+
+function prioritizedCaptures(state, captures, priority) {
+  if (!priority) return captures;
+  let best = -1;
+  const scores = captures.map((action) => {
+    let score = action.captures.length;
+    const crownMover = state.pieces[action.piece].crowned ? 1 : 0;
+    const kings = action.captures.filter((id) => state.pieces[id].crowned).length;
+    if (priority === 'frisian') {
+      // A set of kings is slightly weaker than twice as many men. A king
+      // that can take an equal-value chain has priority over a man.
+      score = (score + kings) * 4 - (kings ? 2 : 0) + crownMover;
+    } else if (priority === 'quality') score = score * 100 + kings;
+    else if (priority === 'king') score = crownMover;
+    else if (priority === 'italian') {
+      const earlyKings = action.captures.reduce((code, id) => code * 2 + (state.pieces[id].crowned ? 1 : 0), 0);
+      score = score * 100000000 + crownMover * 1000000 + kings * 10000 + earlyKings;
+    }
+    best = Math.max(best, score);
+    return score;
+  });
+  return captures.filter((_, i) => scores[i] === best);
+}
+
+function frisianKingLimit(state, playerId) {
+  if (!state.pieces.some((piece) => piece.owner === playerId && !piece.captured && !piece.crowned)) return null;
+  let repeated = null, count = 0;
+  for (let i = state.log.length - 1; i >= 0; i--) {
+    const entry = state.log[i];
+    if (entry.t !== 'm') continue;
+    const piece = state.pieces[entry.p];
+    if (piece.owner !== playerId) continue;
+    if (entry.caps.length || entry.cr || !piece.crowned || piece.captured || (repeated !== null && repeated !== piece.id)) return null;
+    repeated = piece.id;
+    if (++count === 3) return repeated;
+  }
+  return null;
+}
+
 /** All legal move actions for a player (defaults to the side to move). */
 function legalActions(state, playerId = state.turn) {
   if (state.phase !== 'active') return [];
   const pl = state.players[playerId];
   if (!pl || pl.eliminated) return [];
   const size = state.size;
+  const ruleset = RULESETS[state.ruleset];
   const board = buildBoard(state);
   const captures = [];
   for (const piece of state.pieces) {
     if (piece.captured || piece.owner !== playerId) continue;
-    genCapturesForPiece(state, board, piece, captures);
+    if (ruleset.promotion) genVariantCaptures(state, board, piece, ruleset, captures);
+    else genCapturesForPiece(state, board, piece, captures);
   }
-  if (captures.length) return captures;
+  if (captures.length) return prioritizedCaptures(state, captures, ruleset.priority);
   const quiet = [];
+  const blockedKing = ruleset.priority === 'frisian' ? frisianKingLimit(state, playerId) : null;
   for (const piece of state.pieces) {
-    if (piece.captured || piece.owner !== playerId) continue;
-    for (const [dr, dc] of moveDirs(pl, piece.crowned)) {
-      const tr = piece.r + dr, tc = piece.c + dc;
-      if (!isPlayable(size, tr, tc)) continue;
-      if (board[tr * size + tc] !== -1) continue;
-      quiet.push({
-        type: 'move', piece: piece.id,
-        from: [piece.r, piece.c], path: [[tr, tc]], captures: [],
-        crowns: !piece.crowned && isPromotionSquare(pl, size, tr, tc),
-      });
+    if (piece.captured || piece.owner !== playerId || piece.id === blockedKing) continue;
+    for (const [dr, dc] of moveDirs(pl, piece.crowned, ruleset)) {
+      let tr = piece.r + dr, tc = piece.c + dc;
+      while (isPlayable(size, tr, tc, state.ruleset) && board[tr * size + tc] === -1) {
+        quiet.push({
+          type: 'move', piece: piece.id,
+          from: [piece.r, piece.c], path: [[tr, tc]], captures: [],
+          crowns: !piece.crowned && isPromotionSquare(pl, size, tr, tc),
+        });
+        if (!piece.crowned || !ruleset.flying) break;
+        tr += dr; tc += dc;
+      }
+    }
+  }
+  if (!quiet.length && blockedKing !== null) {
+    // The same king may move again when the rest of the house is blocked.
+    const piece = state.pieces[blockedKing];
+    for (const [dr, dc] of DIAGS) {
+      for (let tr = piece.r + dr, tc = piece.c + dc; isPlayable(size, tr, tc) && board[tr * size + tc] === -1; tr += dr, tc += dc) {
+        quiet.push({ type: 'move', piece: piece.id, from: [piece.r, piece.c], path: [[tr, tc]], captures: [], crowns: false });
+      }
     }
   }
   return quiet;
@@ -416,7 +595,7 @@ const fail = (reason) => ({ ok: false, reason });
  * { ok:false, reason }. Reasons are stable machine strings the UI translates
  * into explanations.
  */
-function validateAction(state, action) {
+function validateAction(state, action, { allowOutOfTurnResign = false } = {}) {
   if (!action || typeof action !== 'object' || typeof action.type !== 'string') return fail('bad-format');
   if (state.phase !== 'active') return fail('game-over');
   switch (action.type) {
@@ -424,7 +603,7 @@ function validateAction(state, action) {
     case 'resign': {
       const p = state.players[action.player];
       if (!p || p.eliminated) return fail('no-such-player');
-      if (action.player !== state.turn) return fail('not-your-turn');
+      if (!allowOutOfTurnResign && action.player !== state.turn) return fail('not-your-turn');
       return { ok: true };
     }
     case 'offerDraw': {
@@ -468,7 +647,12 @@ function classifyMoveError(state, action, legal) {
   const p = state.pieces[action.piece];
   const anyCapture = legal.some((a) => a.captures.length > 0);
   const step = action.path[0];
-  if (!isPlayable(state.size, step[0], step[1])) return fail('illegal-target');
+  if (!isPlayable(state.size, step[0], step[1], state.ruleset)) return fail('illegal-target');
+  if (RULESETS[state.ruleset].promotion) {
+    if (legal.some((a) => a.piece === action.piece && a.path.length > action.path.length &&
+      samePath(a.path.slice(0, action.path.length), action.path))) return fail('incomplete-chain');
+    return fail(anyCapture ? 'must-capture' : 'illegal-target');
+  }
   const dr = step[0] - p.r, dc = step[1] - p.c;
   const ad = Math.abs(dr);
   if (ad !== Math.abs(dc) || (ad !== 1 && ad !== 2)) return fail('illegal-target');
@@ -555,11 +739,14 @@ function applyInPlace(state, action, commandId = null) {
       state.pendingDraw = null;
       state.sinceProgress = (action.captures.length > 0 || token.promoted) ? 0 : state.sinceProgress + 1;
       state.log.push({ t: 'm', c: commandId, p: action.piece, path: action.path, caps: action.captures, cr: action.crowns ? 1 : 0 });
-      if (state.sinceProgress >= RULESETS[state.ruleset].drawPlies) {
+      const variants = RULESETS[state.ruleset];
+      if (variants.drawPlies !== null && state.sinceProgress >= variants.drawPlies) {
         setResult(state, null, 'move-limit');
         break;
       }
       advanceTurn(state, token);
+      if (state.phase === 'active' && variants.orthogonal &&
+          state.pieces.filter((piece) => !piece.captured).length === 2) setResult(state, null, 'material-draw');
       if (state.phase === 'active') {
         const key = positionKey(state);
         token.repKey = key;
@@ -653,7 +840,10 @@ function eliminatePlayer(state, playerId, reason, token) {
     }
   }
   const alive = state.players.filter((p) => !p.eliminated);
-  if (alive.length === 1) setResult(state, alive[0].id, reason);
+  if (alive.length === 1) {
+    const winningElimination = RULESETS[state.ruleset].loseToWin && (reason === 'elimination' || reason === 'immobilized');
+    setResult(state, winningElimination ? playerId : alive[0].id, reason);
+  }
   else if (alive.length === 0) setResult(state, null, 'mutual-elimination');
   else if (state.turn === playerId) advanceTurn(state, token);
 }
@@ -913,12 +1103,13 @@ function describeAction(state, action) {
 
 const TERMINAL_REASON_TEXT = {
   elimination: 'all opposing pieces were captured',
-  immobilized: 'the opponent had no legal move',
+  immobilized: 'no legal move was left',
   resignation: 'a house resigned',
   timeout: 'time expired',
   agreement: 'draw agreed by both houses',
   repetition: 'the same position occurred three times',
   'move-limit': 'no capture or crowning within the move limit',
+  'material-draw': 'one piece remains on each side',
   'mutual-elimination': 'no houses remained',
   abandoned: 'a player left and did not return',
 };
@@ -943,6 +1134,10 @@ const WIN = 100000;
 const now = () => RulesClock.tick();
 
 const AI_LEVELS = {
+  beginner: {
+    id: 'beginner', name: 'Beginner', depth: 1, timeMs: 80, noise: 115, blunder: 0.5, rating: 600,
+    blurb: 'Often gives you a chance to capture.',
+  },
   novice: {
     id: 'novice', name: 'Novice', depth: 2, timeMs: 120, noise: 70, blunder: 0.22, rating: 800,
     blurb: 'Learning the ropes. A gentle first opponent.',
@@ -958,6 +1153,10 @@ const AI_LEVELS = {
   master: {
     id: 'master', name: 'Master', depth: 9, timeMs: 1300, noise: 0, blunder: 0, rating: 1650,
     blurb: 'Deep search, no mercy. Beat this and the court is yours.',
+  },
+  grandmaster: {
+    id: 'grandmaster', name: 'Grandmaster', depth: 11, timeMs: 1750, noise: 0, blunder: 0, rating: 1950,
+    blurb: 'Looks furthest ahead and never plays a random move.',
   },
 };
 
@@ -985,7 +1184,7 @@ function evaluate(state) {
     const dcen = Math.abs(p.r - mid) + Math.abs(p.c - mid);
     if (dcen <= 3) s += sign * 4;
   }
-  return s;
+  return RULESETS[state.ruleset].loseToWin ? -s : s;
 }
 
 function orderMoves(state, actions) {
@@ -1147,7 +1346,9 @@ return { AI_LEVELS, evaluate, _internals, chooseAction, hintAction, assertLegalC
 // for tools/leaderboards.mjs, which creates them; tests check they agree).
 var BOARDS = {
   "high-score": { "name": "High score", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 20000 },
-  "hosted-wins": { "name": "Hosted table wins", "scoreType": "integer", "sortDirection": "desc", "minScore": 1, "maxScore": 1000000 }
+  "hosted-wins": { "name": "Hosted table wins", "scoreType": "integer", "sortDirection": "desc", "minScore": 1, "maxScore": 1000000 },
+  "weekly-league": { "name": "Weekly league", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 1000000, "resetSchedule": "weekly" },
+  "monthly-league": { "name": "Monthly league", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 1000000, "resetSchedule": "monthly" }
 };
 
 var AI_NAME = 'Garden AI';
@@ -1228,10 +1429,14 @@ function tableMessage(ss) {
   return {
     type: 'table',
     ruleset: ss.ruleset,
+    publicMatch: ss.publicMatch === true,
+    correspondence: ss.correspondence === true,
     seed: g.seed,
     seats: ss.seats.map(function (s) { return { name: s.name, ai: s.ai, userId: s.userId }; }),
     moves: encodeLog(g.log),
     ply: g.ply,
+    clocks: ss.clocks || null,
+    clockAt: ss.clocks && g.phase === 'active' ? ss.turnAt : null,
     deadlineAt: ss.deadlineMs && g.phase === 'active' && !ss.seats[g.turn].ai ? ss.turnAt + ss.deadlineMs : null,
     over: ss.over
   };
@@ -1244,10 +1449,16 @@ function humanCount(ss) {
 }
 
 function startTable(ctx) {
-  var meta = (ctx.room.metadata && typeof ctx.room.metadata === 'object') ? ctx.room.metadata : {};
+  var publicMatch = !ctx.room && !!ctx.matchmaking;
+  var correspondence = !ctx.room && !publicMatch;
+  var meta = publicMatch ? { ruleset: 'duel', clockMs: 600000 }
+    : !ctx.room ? {} : (ctx.room.metadata && typeof ctx.room.metadata === 'object') ? ctx.room.metadata : {};
   var ruleset = (typeof meta.ruleset === 'string' && own(Engine.RULESETS, meta.ruleset)) ? meta.ruleset : 'duel';
   var def = Engine.RULESETS[ruleset];
-  var roster = ctx.room.roster || [];
+  var roster = !ctx.room ? ctx.players.filter(function (player) { return !player.ai; })
+    .map(function (player) { return { userId: player.id, name: player.displayName || player.name, ai: false }; })
+    : ctx.room.roster || [];
+  if (!ctx.room && ctx.random >= 0.5) roster.reverse();
   var seats = [];
   for (var i = 0; i < def.playerCount; i++) {
     var r = roster[i];
@@ -1259,7 +1470,7 @@ function startTable(ctx) {
       left: false
     });
   }
-  var deadline = typeof meta.turnDeadlineMs === 'number' && isFinite(meta.turnDeadlineMs)
+  var deadline = correspondence ? 86400000 : typeof meta.turnDeadlineMs === 'number' && isFinite(meta.turnDeadlineMs)
     ? Math.min(DEADLINE_MAX_MS, Math.max(DEADLINE_MIN_MS, Math.round(meta.turnDeadlineMs))) : null;
   var seed = Math.floor(ctx.random * 4294967296) >>> 0;
   var game = Engine.createGame({
@@ -1267,12 +1478,34 @@ function startTable(ctx) {
     players: seats.map(function (s) { return { name: s.name, kind: s.ai ? 'ai' : 'human' }; })
   });
   var ss = {
-    v: 1, mode: 'table', ruleset: ruleset, seats: seats,
+    v: 1, mode: 'table', ruleset: ruleset, seats: seats, publicMatch: publicMatch,
+    correspondence: correspondence, replies: correspondence ? [[], []] : null,
     humansAtStart: 0, deadlineMs: deadline,
+    clocks: [60000, 180000, 600000, 1800000].indexOf(meta.clockMs) >= 0
+      ? seats.map(function () { return meta.clockMs; }) : null,
     startedAt: ctx.now, turnAt: ctx.now, game: game, over: null
   };
   ss.humansAtStart = humanCount(ss);
   return ss;
+}
+
+function clockLeft(ss, now) {
+  return ss.clocks ? Math.max(0, ss.clocks[ss.game.turn] - Math.max(0, now - ss.turnAt)) : Infinity;
+}
+
+function chargeClock(ss, now) {
+  if (ss.clocks) ss.clocks[ss.game.turn] = clockLeft(ss, now);
+}
+
+function timeOut(ss, now) {
+  var g = ss.game;
+  if (g.phase !== 'active') return false;
+  var deadline = !ss.seats[g.turn].ai && ss.deadlineMs && now - ss.turnAt >= ss.deadlineMs;
+  if (!deadline && clockLeft(ss, now) > 0) return false;
+  chargeClock(ss, now);
+  Engine.applyInPlace(g, { type: 'timeout', player: g.turn });
+  ss.turnAt = now;
+  return true;
 }
 
 /** A seat whose player left the room forfeits (their pieces leave the board), unless everyone left. */
@@ -1290,8 +1523,10 @@ function forfeitLeavers(ss, ctx) {
   if (!leavers.length || everyHumanLeft(ss)) return leavers.length > 0;
   for (var j = 0; j < leavers.length; j++) {
     if (ss.game.phase === 'active' && !ss.game.players[leavers[j]].eliminated) {
+      var active = ss.game.turn === leavers[j];
+      if (active) chargeClock(ss, ctx.now);
       Engine.applyInPlace(ss.game, { type: 'resign', player: leavers[j] });
-      ss.turnAt = ctx.now;
+      if (active) ss.turnAt = ctx.now;
     }
   }
   return true;
@@ -1348,6 +1583,7 @@ function aiMove(ss, ctx) {
   if (!action) return false;
   var check = Engine.validateAction(g, action);
   if (!check.ok) return false;
+  chargeClock(ss, ctx.now);
   Engine.applyInPlace(g, check.resolved || action);
   ss.turnAt = ctx.now;
   return true;
@@ -1362,6 +1598,7 @@ function boundAction(ss, seat, raw) {
       if (g.turn !== seat) return { reason: 'not-your-turn' };
       return { action: { type: 'move', piece: raw.piece, path: raw.path } };
     case 'resign':
+      if (ss.publicMatch || ss.correspondence || ss.eventBoard) return { action: { type: 'resign', player: seat } };
     case 'offerDraw':
       if (g.turn !== seat) return { reason: 'not-your-turn' };
       return { action: { type: raw.type, player: seat } };
@@ -1380,10 +1617,39 @@ function playerDoc(ctx, id) {
     var pl = (ctx.players || []).filter(function (p) { return p.id === id; })[0];
     elo = pl && typeof pl.elo === 'number' ? pl.elo : ELO_START;
   }
-  return {
+  return Object.assign({}, d, {
     elo: elo,
     hostedWins: d.hostedWins | 0, hostedLosses: d.hostedLosses | 0, hostedDraws: d.hostedDraws | 0
-  };
+  });
+}
+
+// Convert UTC time to a Gregorian month without relying on Date in server scripts.
+function leaguePeriods(now) {
+  var day = Math.floor(now / 86400000);
+  var adjusted = day + 719468;
+  var era = Math.floor(adjusted / 146097);
+  var inEra = adjusted - era * 146097;
+  var year = Math.floor((inEra - Math.floor(inEra / 1460) + Math.floor(inEra / 36524) - Math.floor(inEra / 146096)) / 365);
+  var inYear = inEra - (year * 365 + Math.floor(year / 4) - Math.floor(year / 100));
+  return { week: Math.floor((day + 3) / 7), month: (era * 400 + year) * 12 + Math.floor((5 * inYear + 2) / 153) };
+}
+
+function addLeagueScores(ctx, ss, winner, docs, scores) {
+  var period = leaguePeriods(ctx.now);
+  scores['weekly-league'] = {};
+  scores['monthly-league'] = {};
+  ss.seats.forEach(function (seat, index) {
+    var entry = docs[seat.userId];
+    var points = winner === null ? 1 : winner === index ? 3 : 0;
+    var previous = entry.league || {};
+    entry.league = {
+      week: period.week, month: period.month,
+      weekly: Math.min(1000000, (previous.week === period.week ? previous.weekly || 0 : 0) + points),
+      monthly: Math.min(1000000, (previous.month === period.month ? previous.monthly || 0 : 0) + points),
+    };
+    scores['weekly-league'][seat.userId] = entry.league.weekly;
+    scores['monthly-league'][seat.userId] = entry.league.monthly;
+  });
 }
 
 /** The round ended (by the rules, or everyone left): result, scores, ratings. */
@@ -1394,8 +1660,9 @@ function finish(ss, ctx, out) {
   var reason = abandoned ? 'abandoned' : g.result.reason;
   var elapsedMs = Math.max(0, ctx.now - ss.startedAt);
   var breakdowns = g.players.map(function (p) { return Engine.scoreBreakdown(g, p.id, { elapsedMs: elapsedMs }); });
-  var ranked = !abandoned && ss.humansAtStart >= 2;
+  var ranked = !abandoned && !ss.correspondence && ss.humansAtStart >= 2;
   var docs = {}, scores = null, elo = null, ratings = null;
+  if (ss.correspondence) ss.replies = [[], []];
   if (ranked) {
     for (var i = 0; i < ss.seats.length; i++) {
       var s = ss.seats[i];
@@ -1420,6 +1687,10 @@ function finish(ss, ctx, out) {
       elo = {};
       elo[ss.seats[0].userId] = a.elo; elo[ss.seats[1].userId] = b.elo;
     }
+    if (ss.publicMatch) {
+      scores = scores || {};
+      addLeagueScores(ctx, ss, winner, docs, scores);
+    }
   }
   ss.over = {
     winner: winner, reason: reason, plies: g.ply, elapsedMs: elapsedMs,
@@ -1440,10 +1711,65 @@ function finish(ss, ctx, out) {
 /** Common tail: the table to everyone, and the ending once the rules or the room say so. */
 function settle(ss, ctx, out, changed) {
   if (!ss.over && (ss.game.phase !== 'active' || everyHumanLeft(ss))) { finish(ss, ctx, out); changed = true; }
+  ss.summary = {
+    status: ss.over ? 'finished' : 'active',
+    turnPlayerId: ss.over ? null : ss.seats[ss.game.turn].userId,
+    moveCount: ss.game.ply,
+    deadline: ss.over ? null : ss.clocks ? ss.turnAt + ss.clocks[ss.game.turn] : ss.deadlineMs ? ss.turnAt + ss.deadlineMs : null,
+  };
   out.ok = true;
   out.sessionState = ss;
   if (changed) out.broadcast = (out.broadcast || []).concat([{ to: 'all', data: tableMessage(ss) }]);
   return out;
+}
+
+function moveCommand(raw) {
+  return raw && raw.type === 'move' ? { type: 'move', piece: raw.piece, path: raw.path } : null;
+}
+
+function sameMove(a, b) {
+  return a && b && a.piece === b.piece && JSON.stringify(a.path) === JSON.stringify(b.path);
+}
+
+function tellReplies(ss, seat, out) {
+  if (!ss.correspondence || seat < 0) return;
+  out.broadcast = (out.broadcast || []).concat([{ to: [ss.seats[seat].userId],
+    data: { type: 'replies', ply: ss.game.ply, choices: ss.replies[seat] } }]);
+}
+
+function changeReplies(ss, seat, raw) {
+  var g = ss.game;
+  if (!ss.correspondence || seat < 0 || ss.seats[seat].left) return 'not-seated';
+  if (raw.ply !== g.ply) return 'position-changed';
+  if (g.turn === seat) return 'not-waiting';
+  if (raw.clear === true) { ss.replies[seat] = []; return null; }
+  var forecast = moveCommand(raw.forecast), reply = moveCommand(raw.reply);
+  var checked = Engine.validateAction(g, forecast);
+  if (!checked.ok) return checked.reason;
+  var after = Engine.cloneState(g);
+  Engine.applyInPlace(after, checked.resolved);
+  if (after.phase !== 'active' || after.turn !== seat) return 'no-reply';
+  var replyCheck = Engine.validateAction(after, reply);
+  if (!replyCheck.ok) return replyCheck.reason;
+  var planned = { forecast: moveCommand(checked.resolved), reply: moveCommand(replyCheck.resolved) };
+  var list = ss.replies[seat];
+  var existing = list.findIndex(function (pair) { return sameMove(pair.forecast, planned.forecast); });
+  if (existing >= 0) list[existing] = planned;
+  else if (list.length < 8) list.push(planned);
+  else return 'reply-limit';
+  return null;
+}
+
+function applyReply(ss, action, out) {
+  var g = ss.game;
+  var waiters = ss.replies;
+  var reply = g.phase === 'active' && waiters[g.turn].find(function (pair) { return sameMove(pair.forecast, action); });
+  ss.replies = [[], []];
+  if (reply) {
+    var check = Engine.validateAction(g, reply.reply);
+    if (check.ok) Engine.applyInPlace(g, check.resolved);
+  }
+  waiters.forEach(function (list, seat) { if (list.length) tellReplies(ss, seat, out); });
 }
 
 function tableMessageIn(ctx) {
@@ -1454,10 +1780,19 @@ function tableMessageIn(ctx) {
   var seat = seatOf(ss, from);
   var out = {};
   var changed = forfeitLeavers(ss, ctx);
+  if (!ss.over) changed = timeOut(ss, ctx.now) || changed;
   switch (data.type) {
     case 'sync':
       out.broadcast = [{ to: [from], data: tableMessage(ss) }];
+      tellReplies(ss, seat, out);
       return settle(ss, ctx, out, changed);
+    case 'premove': {
+      if (ss.over || ss.game.phase !== 'active') return changed ? settle(ss, ctx, out, true) : { ok: false, error: 'game-over' };
+      var error = changeReplies(ss, seat, data);
+      if (error) return { ok: false, error: error };
+      tellReplies(ss, seat, out);
+      return settle(ss, ctx, out, false);
+    }
     case 'chat': {
       if (seat < 0) return { ok: false, error: 'not-seated' };
       var text = clampText(data.text, CHAT_MAX);
@@ -1472,10 +1807,16 @@ function tableMessageIn(ctx) {
       if (ss.game.phase !== 'active') return settle(ss, ctx, out, true);
       var bound = boundAction(ss, seat, data.action);
       if (!bound.action) return { ok: false, error: bound.reason };
-      var check = Engine.validateAction(ss.game, bound.action);
+      var check = Engine.validateAction(ss.game, bound.action, { allowOutOfTurnResign: !!(ss.publicMatch || ss.correspondence) });
       if (!check.ok) return { ok: false, error: check.reason };
+      var advances = bound.action.type === 'move' || bound.action.type === 'resign';
+      if (advances) chargeClock(ss, ctx.now);
       Engine.applyInPlace(ss.game, check.resolved || bound.action);
-      if (bound.action.type === 'move' || bound.action.type === 'resign') ss.turnAt = ctx.now;
+      if (advances) ss.turnAt = ctx.now;
+      if (ss.correspondence) {
+        if (bound.action.type === 'move') applyReply(ss, bound.action, out);
+        else if (ss.game.phase === 'active') ss.replies.forEach(function (list, player) { if (list.length) tellReplies(ss, player, out); });
+      }
       answerDrawOffer(ss);
       return settle(ss, ctx, out, true);
     }
@@ -1491,25 +1832,261 @@ function tableTick(ctx) {
   var changed = forfeitLeavers(ss, ctx);
   var g = ss.game;
   if (g.phase === 'active' && !everyHumanLeft(ss)) {
-    var seat = ss.seats[g.turn];
-    if (seat.ai) {
-      if (ctx.now - ss.turnAt >= AI_DELAY_MS && aiMove(ss, ctx)) changed = true;
-    } else if (ss.deadlineMs && ctx.now - ss.turnAt >= ss.deadlineMs) {
-      Engine.applyInPlace(g, { type: 'timeout', player: g.turn });
-      ss.turnAt = ctx.now;
-      changed = true;
-    }
+    if (timeOut(ss, ctx.now)) changed = true;
+    else if (ss.seats[g.turn].ai && ctx.now - ss.turnAt >= AI_DELAY_MS && aiMove(ss, ctx)) changed = true;
   }
   if (!changed && g.phase === 'active' && !everyHumanLeft(ss)) return { ok: true };
   return settle(ss, ctx, out, changed);
 }
 
+// --- timed room events ----------------------------------------------------------------
+
+function eventPlayer(event, id) {
+  return event.players.find(function (player) { return player.id === id; });
+}
+
+function eventStart(ctx, kind) {
+  var meta = ctx.room.metadata;
+  var roster = (ctx.room.roster || []).filter(function (seat) {
+    return seat && !seat.ai && typeof seat.userId === 'string' && seat.userId;
+  }).sort(function (a, b) { return (a.team || 0) - (b.team || 0) || (a.slot || 0) - (b.slot || 0); });
+  if (roster.length < 3 || roster.length > (kind === 'arena' ? 8 : 5)
+      || new Set(roster.map(function (seat) { return seat.userId; })).size !== roster.length) {
+    return { ok: false, error: 'event-field-size' };
+  }
+  var minutes = [5, 10, 20].indexOf(meta.minutes) >= 0 ? meta.minutes : 10;
+  var event = {
+    mode: 'event', kind: kind, host: roster[0].userId, startedAt: ctx.now,
+    until: ctx.now + minutes * 60000, nextBoard: 1, seed: Math.floor(ctx.random * 4294967296) >>> 0,
+    boards: [], meetings: {}, finished: false,
+    players: roster.map(function (seat, index) {
+      return { id: seat.userId, name: clampText(seat.name, NAME_MAX) || 'Player ' + (index + 1),
+        index: index, points: 0, wins: 0, draws: 0, losses: 0, light: 0, dark: 0, readyAt: ctx.now, left: false };
+    }),
+    clockMs: kind === 'arena' ? (minutes === 5 ? 60000 : 180000) : null
+  };
+  var out = { broadcast: [] };
+  if (kind === 'simul') {
+    var host = event.players[0];
+    for (var i = 1; i < event.players.length; i++) {
+      var guest = event.players[i];
+      eventNewBoard(event, i % 2 ? host : guest, i % 2 ? guest : host, ctx.now, out);
+    }
+  } else eventPair(event, ctx.now, out);
+  return eventSettle(event, ctx, out, true);
+}
+
+function eventMeeting(a, b) {
+  return Math.min(a.index, b.index) + ':' + Math.max(a.index, b.index);
+}
+
+function eventNewBoard(event, light, dark, now, out) {
+  var id = event.nextBoard++;
+  var seats = [light, dark].map(function (p) { return { userId: p.id, name: p.name, ai: false, left: false }; });
+  var seed = (event.seed ^ Math.imul(id, 0x9e3779b9)) >>> 0;
+  var match = {
+    id: id, eventBoard: true, ruleset: 'duel', seats: seats, startedAt: now, turnAt: now,
+    clocks: event.clockMs ? [event.clockMs, event.clockMs] : null, over: null,
+    game: Engine.createGame({ ruleset: 'duel', seed: seed, players: seats.map(function (s) {
+      return { name: s.name, kind: 'human' };
+    }) })
+  };
+  event.boards.push(match);
+  light.light++; dark.dark++;
+  var pair = eventMeeting(light, dark);
+  event.meetings[pair] = (event.meetings[pair] || 0) + 1;
+  eventCastBoard(match, out);
+}
+
+function eventPair(event, now, out) {
+  var busy = new Set();
+  event.boards.forEach(function (board) {
+    if (!board.over) board.seats.forEach(function (seat) { busy.add(seat.userId); });
+  });
+  var waiting = event.players.filter(function (p) { return !p.left && p.readyAt <= now && !busy.has(p.id); })
+    .sort(function (a, b) { return a.readyAt - b.readyAt || a.index - b.index; });
+  var paired = false;
+  while (waiting.length > 1) {
+    var first = waiting.shift();
+    var best = 0;
+    for (var i = 1; i < waiting.length; i++) {
+      var a = waiting[i], b = waiting[best];
+      var repeats = (event.meetings[eventMeeting(first, a)] || 0) - (event.meetings[eventMeeting(first, b)] || 0);
+      if (repeats < 0 || (repeats === 0 && Math.abs(a.points - first.points) < Math.abs(b.points - first.points))) best = i;
+    }
+    var other = waiting.splice(best, 1)[0];
+    var firstLight = first.light - first.dark <= other.light - other.dark;
+    eventNewBoard(event, firstLight ? first : other, firstLight ? other : first, now, out);
+    paired = true;
+  }
+  return paired;
+}
+
+function eventCastBoard(board, out, only) {
+  var message = tableMessage(board);
+  message.eventBoard = board.id;
+  out.broadcast.push({ to: only || board.seats.map(function (seat) { return seat.userId; }), data: message });
+}
+
+function eventBoardOver(event, board, now, out, unscored) {
+  if (board.over) return;
+  var g = board.game;
+  var winner = unscored ? null : g.result.winner;
+  board.over = {
+    winner: winner, reason: unscored ? 'event-time' : g.result.reason,
+    plies: g.ply, elapsedMs: now - board.startedAt, recorded: false
+  };
+  for (var i = 0; i < 2; i++) {
+    var p = eventPlayer(event, board.seats[i].userId);
+    p.readyAt = now + 5000;
+    if (unscored) continue;
+    if (winner === null) { p.draws++; p.points++; }
+    else if (winner === i) { p.wins++; p.points += 2; }
+    else p.losses++;
+  }
+  eventCastBoard(board, out);
+}
+
+function eventSnapshot(event) {
+  return {
+    type: 'event', kind: event.kind, host: event.host, until: event.until, finished: event.finished,
+    players: event.players.slice().sort(function (a, b) { return b.points - a.points || b.wins - a.wins || a.index - b.index; })
+      .map(function (p) { return { id: p.id, name: p.name, points: p.points, wins: p.wins, draws: p.draws, losses: p.losses, left: p.left }; }),
+    boards: event.boards.map(function (b) { return {
+      id: b.id, players: b.seats.map(function (s) { return s.userId; }),
+      names: b.seats.map(function (s) { return s.name; }), turn: b.game.turn, ply: b.game.ply,
+      over: !!b.over, reason: b.over ? b.over.reason : null, winner: b.over ? b.over.winner : null
+    }; })
+  };
+}
+
+function eventSettle(event, ctx, out, changed) {
+  event.summary = { status: event.finished ? 'finished' : 'active', deadline: event.finished ? null : event.until };
+  if (changed) out.broadcast.push({ to: 'all', data: eventSnapshot(event) });
+  out.ok = true;
+  out.sessionState = event;
+  return out;
+}
+
+function eventAdvance(event, ctx, out) {
+  if (event.finished) return false;
+  var presence = ctx.presence || {}, changed = false;
+  for (var i = 0; i < event.players.length; i++) {
+    var player = event.players[i], status = own(presence, player.id) ? presence[player.id] : null;
+    if (!player.left && status && status.left) { player.left = true; changed = true; }
+  }
+  for (var j = 0; j < event.boards.length; j++) {
+    var board = event.boards[j];
+    if (board.over) continue;
+    var left = board.seats.map(function (seat) { return eventPlayer(event, seat.userId).left; });
+    if (left[0] && left[1]) { eventBoardOver(event, board, ctx.now, out, true); changed = true; }
+    else if (left[0] || left[1]) {
+      Engine.applyInPlace(board.game, { type: 'resign', player: left[0] ? 0 : 1 });
+      eventBoardOver(event, board, ctx.now, out, false);
+      changed = true;
+    } else if (timeOut(board, Math.min(ctx.now, event.until))) {
+      eventBoardOver(event, board, ctx.now, out, false);
+      changed = true;
+    }
+  }
+  if (ctx.now >= event.until || (event.kind === 'simul' && event.boards.every(function (b) { return b.over; }))
+      || event.players.filter(function (p) { return !p.left; }).length < 2) {
+    event.boards.forEach(function (b) { eventBoardOver(event, b, ctx.now, out, true); });
+    event.finished = true;
+    var final = eventSnapshot(event);
+    out.result = { kind: event.kind, standings: final.players, boards: final.boards, ranked: false };
+    return true;
+  }
+  if (event.kind === 'arena') {
+    // Keep the two latest completed games per player plus all ongoing games.
+    // The points and pairing history remain even after their boards roll off.
+    if (event.boards.length > event.players.length * 3) {
+      var counted = {}, retained = new Set();
+      for (var k = event.boards.length - 1; k >= 0; k--) {
+        var b = event.boards[k];
+        if (!b.over) { retained.add(b.id); continue; }
+        b.seats.forEach(function (s) {
+          var key = eventPlayer(event, s.userId).index;
+          if ((counted[key] || 0) < 2) retained.add(b.id);
+          counted[key] = (counted[key] || 0) + 1;
+        });
+      }
+      if (retained.size !== event.boards.length) {
+        event.boards = event.boards.filter(function (b) { return retained.has(b.id); });
+        changed = true;
+      }
+    }
+    changed = eventPair(event, ctx.now, out) || changed;
+  }
+  return changed;
+}
+
+function eventTick(ctx) {
+  var event = ctx.sessionState, out = { broadcast: [] };
+  var changed = eventAdvance(event, ctx, out);
+  return changed ? eventSettle(event, ctx, out, true) : { ok: true };
+}
+
+function eventMessageIn(ctx) {
+  var event = ctx.sessionState, from = ctx.message.from, data = ctx.message.data;
+  var player = eventPlayer(event, from);
+  if (!player || player.left) return { ok: false, error: 'not-seated' };
+  if (!data || typeof data !== 'object') return { ok: false, error: 'bad-format' };
+  var out = { broadcast: [] }, changed = eventAdvance(event, ctx, out);
+  function refuse(reason) {
+    return changed ? eventSettle(event, ctx, out, true) : { ok: false, error: reason };
+  }
+  if (data.type === 'sync') {
+    out.broadcast.push({ to: [from], data: eventSnapshot(event) });
+    return eventSettle(event, ctx, out, changed);
+  }
+  var id = data.eventBoard;
+  var board = Number.isSafeInteger(id) && event.boards.find(function (b) { return b.id === id; });
+  var seat = board ? seatOf(board, from) : -1;
+  if (seat < 0) return refuse('not-seated');
+  if (data.type === 'event-select') {
+    eventCastBoard(board, out, [from]);
+    return eventSettle(event, ctx, out, changed);
+  }
+  if (board.over || event.finished || player.left) return refuse('game-over');
+  if (data.type === 'chat') {
+    var text = clampText(data.text, CHAT_MAX);
+    if (!text) return refuse('empty');
+    out.broadcast.push({ to: board.seats.map(function (s) { return s.userId; }),
+      data: { type: 'chat', eventBoard: id, seat: seat, name: player.name, text: text } });
+    return eventSettle(event, ctx, out, changed);
+  }
+  if (data.type !== 'act') return refuse('unknown-command');
+  if (data.logLength !== board.game.log.length) return refuse('position-changed');
+  var bound = boundAction(board, seat, data.action);
+  if (!bound.action) return refuse(bound.reason);
+  var checked = Engine.validateAction(board.game, bound.action, { allowOutOfTurnResign: true });
+  if (!checked.ok) return refuse(checked.reason);
+  var advancing = bound.action.type === 'move' || bound.action.type === 'resign';
+  if (advancing) chargeClock(board, ctx.now);
+  Engine.applyInPlace(board.game, checked.resolved || bound.action);
+  if (advancing) board.turnAt = ctx.now;
+  if (board.game.phase !== 'active') eventBoardOver(event, board, ctx.now, out, false);
+  else eventCastBoard(board, out);
+  eventAdvance(event, ctx, out);
+  return eventSettle(event, ctx, out, true);
+}
+
 globalThis.game = {
   // One tick a second plays the AI seats and keeps the turn deadline.
   tickRateHz: 1,
+  // An empty correspondence game stays available through a reconnect.
+  persistent: true,
+  queues: [{ key: 'duel', teams: 2, teamSize: 1 }],
 
   createSession: function (ctx) {
-    if (ctx.room) {
+    var eventKind = ctx.room && ctx.room.metadata && ctx.room.metadata.event;
+    if (eventKind === 'arena' || eventKind === 'simul') return eventStart(ctx, eventKind);
+    var humans = ctx.players.filter(function (player) { return !player.ai; }).length;
+    if (ctx.room || ctx.matchmaking || humans === 2) {
+      if (!ctx.room && humans !== 2) {
+        return { ok: false, error: 'Two players required for a rated duel' };
+      }
       var ss = startTable(ctx);
       return settle(ss, ctx, {}, true);
     }
@@ -1519,12 +2096,14 @@ globalThis.game = {
   onPlayerMessage: function (ctx) {
     var ss = ctx.sessionState;
     if (ss && ss.mode === 'table') return tableMessageIn(ctx);
+    if (ss && ss.mode === 'event') return eventMessageIn(ctx);
     return scoreMessage(ctx);
   },
 
   onTick: function (ctx) {
     var ss = ctx.sessionState;
     if (ss && ss.mode === 'table') return tableTick(ctx);
+    if (ss && ss.mode === 'event') return eventTick(ctx);
     return { ok: true };
   }
 };

@@ -199,7 +199,8 @@ function mySeat(room: Room): number {
   return p ? p.slot : 1;
 }
 const roomRes = (room: Room | null): Res => (room
-  ? { ok: true, status: 200, data: { roomId: room.id, seat: mySeat(room), metadata: room.metadata, joinCode: room.joinCode, gameSessionId: room.gameSessionId } }
+  ? { ok: true, status: 200, data: { roomId: room.id, seat: mySeat(room), metadata: room.metadata, joinCode: room.joinCode,
+    gameSessionId: room.gameSessionId, host: room.hostUserId === player()?.userId } }
   : { ok: false, status: 404, error: "not-found" });
 
 interface SocketHandlers {
@@ -250,6 +251,14 @@ export const roomsAdapter = {
   async quickJoin(): Promise<Res> {
     if (!player()) return { ok: false, status: 0, error: "standalone" };
     try { return roomRes(await rooms.quickJoin()); } catch (e) { return errRes(e); }
+  },
+  async myEventRoom(): Promise<Res> {
+    if (!player()) return { ok: false, status: 0, error: "standalone" };
+    try {
+      const room = await rooms.mine();
+      const metadata = room?.metadata as { event?: unknown } | null;
+      return roomRes(metadata?.event === "arena" || metadata?.event === "simul" ? room : null);
+    } catch (e) { return errRes(e); }
   },
   async acceptRoomInvite(inviteId: string): Promise<Res> {
     if (!player()) return { ok: false, status: 0, error: "standalone" };

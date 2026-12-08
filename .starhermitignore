@@ -4,6 +4,7 @@ tests/
 tools/
 test-results/
 spec.md
+todo.md
 knownissues.md
 coverart.png
 leaderboards.json

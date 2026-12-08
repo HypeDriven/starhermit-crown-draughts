@@ -85,8 +85,11 @@ onAction((e) => {
   }
   if (e.action === "cancel" && app.screen !== "title" && app.screen !== "game" && !ui.focused()?.startsWith("name-")) {
     audio.play("uiBack");
-    if (app.screen === "table-room") A.leaveHosted();
+    if (app.screen === "table-room" || app.screen === "rated" || app.screen === "correspondence") A.leaveHosted();
+    else if (app.screen === "leagues") A.go("lobby");
+    else if (app.screen === "replies") A.go("game");
     else if (app.screen === "results") A.exitToTitle();
+    else if (app.screen === "study") A.closeStudy();
     else A.go(app.screen === "modes" ? "title" : "modes");
   }
 });
@@ -132,6 +135,7 @@ function handlePointer(): void {
     const cell = render.pickCell(p.x, p.y);
     if (!cell) { app.game!.cancelSelection(); continue; }
     ui.setFocus(null);
+    app.drawer = null;
     app.game!.onCell(cell.r, cell.c);
   }
 }

@@ -24,7 +24,7 @@ export function declarations() {
   const sandbox = {};
   vm.createContext(sandbox);
   SCRIPT.runInContext(sandbox);
-  return json({ tickRateHz: sandbox.game.tickRateHz, BOARDS: sandbox.BOARDS });
+  return json({ tickRateHz: sandbox.game.tickRateHz, BOARDS: sandbox.BOARDS, queues: sandbox.game.queues ?? [], persistent: sandbox.game.persistent === true });
 }
 
 /**
@@ -32,9 +32,10 @@ export function declarations() {
  * room: { roomId, metadata, roster } for a room-bound session, else null.
  */
 export class ScriptSession {
-  constructor({ players, room = null, presence = null, playerStates = {}, now = 1_000_000, random = 0.3 }) {
+  constructor({ players, room = null, matchmaking = null, presence = null, playerStates = {}, now = 1_000_000, random = 0.3 }) {
     this.players = players;          // [{ id, name, elo? }] — the session's humans
     this.room = room;
+    this.matchmaking = matchmaking;
     this.presence = presence || (room ? Object.fromEntries(players.map((p) => [p.id, { online: true, left: false }])) : null);
     this.playerStates = playerStates;
     this.now = now;
@@ -54,6 +55,7 @@ export class ScriptSession {
       sessionState: this.state, playerStates: this.playerStates, ...extra,
     };
     if (this.room) { c.room = this.room; c.presence = this.presence; }
+    if (this.matchmaking) c.matchmaking = this.matchmaking;
     return c;
   }
   apply(out, from = null) {
@@ -94,7 +96,7 @@ export class ScriptSession {
 /** Realtime rooms with server.js bound to a started room; `adapter(userId, name)` is roomsAdapter. */
 export function fakePlatform() {
   const room = {
-    id: 'room-1', participants: [], sockets: new Map(), games: new Map(), metadata: null,
+    id: 'room-1', participants: [], sockets: new Map(), games: new Map(), invites: new Map(), metadata: null,
     open: false, status: 'lobby', seats: 2, gameSessionId: null, session: null, result: null,
   };
   const snapshot = () => ({
@@ -131,6 +133,15 @@ export function fakePlatform() {
   const watchResult = () => {
     if (room.session?.result && !room.result) { room.result = room.session.result; room.status = 'closed'; pushRoster(); }
   };
+  const join = (userId, username) => {
+    if (room.status !== 'lobby' || room.participants.length >= room.seats) return { ok: false, status: 404 };
+    const used = new Set(room.participants.map((p) => p.slot));
+    const slot = Array.from({ length: room.seats }, (_, i) => i).find((i) => !used.has(i));
+    room.participants.push({ id: `p-${userId}`, userId, username, slot });
+    if (room.participants.length >= room.seats) start();
+    else pushRoster();
+    return { ok: true, status: 200, data: { roomId: room.id, seat: slot, metadata: room.metadata, gameSessionId: room.gameSessionId } };
+  };
   const adapter = (userId, username) => ({
     slug: 'crown-draughts', hosted: true, online: true, userId,
     async createRoom(config) {
@@ -142,12 +153,19 @@ export function fakePlatform() {
     async openRoom() { room.open = true; return { ok: true, status: 200 }; },
     async quickJoin() {
       if (!room.open || room.status !== 'lobby') return { ok: false, status: 404 };
-      const slot = room.participants.length;
-      room.participants.push({ id: `p-${userId}`, userId, username, slot });
-      // A room starts by itself once every seat is taken.
-      if (room.participants.length >= room.seats) start();
-      else pushRoster();
-      return { ok: true, status: 200, data: { roomId: room.id, seat: slot, metadata: room.metadata, gameSessionId: room.gameSessionId } };
+      return join(userId, username);
+    },
+    async inviteToRoom(roomId, guest) {
+      if (roomId !== room.id || room.participants[0]?.userId !== userId) return { ok: false, status: 403 };
+      const id = `invite-${guest}`;
+      room.invites.set(id, guest);
+      return { ok: true, status: 200, data: { id } };
+    },
+    async acceptRoomInvite(id) {
+      if (room.invites.get(id) !== userId) return { ok: false, status: 403 };
+      const result = join(userId, username);
+      if (result.ok) room.invites.delete(id);
+      return result;
     },
     async startRoom() {
       if (room.participants[0]?.userId !== userId) return { ok: false, status: 403, error: 'forbidden' };

@@ -3,8 +3,6 @@
 # the 3D board and pieces, the move, the opponent's reply, drifting petals.
 until 600 Crown Draughts
 frames 20
-click No thanks
-frames 5
 click =Play
 frames 10
 click =Practice
@@ -19,16 +17,16 @@ frames 3
 key Tab 1
 frames 3
 key Enter 1
-until 300 to move — you
+until 300 Your turn
 frames 120
 measure start
-key KeyS 1
+key KeyW 1
 frames 5
-key KeyS 1
+key KeyW 1
 frames 5
 key Enter 1
 frames 10
-key KeyS 1
+key KeyW 1
 frames 5
 key KeyD 1
 frames 5

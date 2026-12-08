@@ -11,6 +11,10 @@ const WIN = 100000;
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 export const AI_LEVELS = {
+  beginner: {
+    id: 'beginner', name: 'Beginner', depth: 1, timeMs: 80, noise: 115, blunder: 0.5, rating: 600,
+    blurb: 'Often gives you a chance to capture.',
+  },
   novice: {
     id: 'novice', name: 'Novice', depth: 2, timeMs: 120, noise: 70, blunder: 0.22, rating: 800,
     blurb: 'Learning the ropes. A gentle first opponent.',
@@ -26,6 +30,10 @@ export const AI_LEVELS = {
   master: {
     id: 'master', name: 'Master', depth: 9, timeMs: 1300, noise: 0, blunder: 0, rating: 1650,
     blurb: 'Deep search, no mercy. Beat this and the court is yours.',
+  },
+  grandmaster: {
+    id: 'grandmaster', name: 'Grandmaster', depth: 11, timeMs: 1750, noise: 0, blunder: 0, rating: 1950,
+    blurb: 'Looks furthest ahead and never plays a random move.',
   },
 };
 
@@ -53,7 +61,7 @@ export function evaluate(state) {
     const dcen = Math.abs(p.r - mid) + Math.abs(p.c - mid);
     if (dcen <= 3) s += sign * 4;
   }
-  return s;
+  return RULESETS[state.ruleset].loseToWin ? -s : s;
 }
 
 function orderMoves(state, actions) {

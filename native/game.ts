@@ -90,6 +90,7 @@ export class GameController {
   }
 
   private onAction({ action, description, remote, before, after }: Any): void {
+    this.hintTo = "";
     if (action.type === "move") {
       if (action.captures.length >= 2) audio.play("multiJump");
       else if (action.captures.length) audio.play("capture");
@@ -109,6 +110,7 @@ export class GameController {
       this.lastMove = { from: `${action.from[0]},${action.from[1]}`, to: `${last[0]},${last[1]}` };
       this.host.addLogEntry(this.logEntry(description, action, before));
       this.host.announce(description);
+      this.banter(action, before);
       // Only the player's own move is judged against the lesson goal.
       if (this.lesson && this.lessonCheckPending) {
         this.lessonCheckPending = false;
@@ -123,6 +125,18 @@ export class GameController {
       this.host.announce(description);
     }
     audio.play(remote ? "opponentTurn" : "turn");
+  }
+
+  /** The AI across the board reacts to jumps and crownings. */
+  private banter(action: Any, before: Any): void {
+    const players: Any[] = this.state?.players ?? [];
+    const ai = players.find((p: Any) => p.kind === "ai");
+    if (this.lesson || !before || players.length !== 2 || !ai) return;
+    const mine = players[before.turn]?.kind === "ai";
+    const line = action.crowns ? (mine ? N("Long live my crown!") : N("A crown for you. Enjoy it while you can."))
+      : action.captures.length >= 2 ? (mine ? N("That is how a garden is cleared!") : N("Ouch! Beautifully jumped."))
+      : action.captures.length ? (mine ? N("Mine, thank you.") : N("I will want that one back.")) : null;
+    if (line) this.host.toast(`${T(ai.name)}: ${T(line)}`, "info", 2500);
   }
 
   private logEntry(text: string, action: Any, before: Any): { text: string; render: (() => string) | null } {
@@ -140,7 +154,10 @@ export class GameController {
     this.host.toast(T("Hint: {move}", { move: description }), "info", 4000);
     this.host.announce(T("Hint: {move}", { move: description }));
     this.selectPiece(action.piece);
+    this.hintTo = action.path ? `${action.path[0][0]},${action.path[0][1]}` : "";
+    this.refreshSelection();
   }
+  private hintTo = "";
 
   private onOver(over: Any): void {
     render.roundEndFx();
@@ -191,6 +208,21 @@ export class GameController {
     }
     if (piece && piece.owner === st.turn) { this.selectPiece(piece.id); return; }
     if (piece) this.onInvalid({ reason: "not-your-piece", message: INVALID_REASON_TEXT["not-your-piece"] });
+  }
+
+  private forcedKey = "";
+  private forced: { r: number; c: number }[] = [];
+  /** The pieces that must jump this turn (marked on the board); empty off turn or mid-selection. */
+  syncForced(): { r: number; c: number }[] {
+    const st = this.state;
+    const key = st && this.canAct() ? `${st.ply}:${st.turn}:${this.selected}` : "";
+    if (key !== this.forcedKey) {
+      this.forcedKey = key;
+      const moves = key ? this.session.legalTargets().filter((a: Any) => a.captures?.length) : [];
+      this.forced = [...new Set<number>(moves.map((a: Any) => a.piece))].map((id) => ({ r: st.pieces[id].r, c: st.pieces[id].c }));
+      render.setForced(this.selected != null ? [] : this.forced);
+    }
+    return this.forced;
   }
 
   selectPiece(pieceId: number): void {
@@ -283,7 +315,8 @@ export class GameController {
     if (steps) {
       for (const [key, acts] of steps) {
         const [r, c] = key.split(",").map(Number) as [number, number];
-        ghosts.push({ path: [[r, c]], captures: acts[0].captures.length || acts.some((a: Any) => a.captures.length > this.chainPrefix.length) ? [1] : [] });
+        const hinted = this.hintTo === key;
+        ghosts.push({ path: [[r, c]], captures: hinted || acts[0].captures.length || acts.some((a: Any) => a.captures.length > this.chainPrefix.length) ? [1] : [] });
       }
     }
     render.setSelection(this.selected, ghosts.length ? ghosts : null);
@@ -312,7 +345,7 @@ export class GameController {
   moveCursor(dr: number, dc: number): void {
     const size = this.size;
     const { r, c } = this.cursor;
-    const ok = (rr: number, cc: number): boolean => rr >= 0 && rr < size && cc >= 0 && cc < size && isPlayable(size, rr, cc);
+    const ok = (rr: number, cc: number): boolean => isPlayable(size, rr, cc, this.state?.ruleset);
     if (dr) {
       for (const cc of [c, c + 1, c - 1]) if (ok(r + dr, cc)) { this.cursor = { r: r + dr, c: cc }; return; }
       return;
@@ -329,8 +362,8 @@ export class GameController {
           this.host.toggleBoard();
           this.host.announce(T("HTML board shown. Arrow keys move the cursor; Enter selects."));
         }
-        if (action === "up") this.moveCursor(-1, 0);
-        else if (action === "down") this.moveCursor(1, 0);
+        if (action === "up") this.moveCursor(1, 0);
+        else if (action === "down") this.moveCursor(-1, 0);
         else if (action === "left") this.moveCursor(0, -1);
         else this.moveCursor(0, 1);
         audio.play("scrollTick");

@@ -55,12 +55,12 @@ console.log(`# chrome on ${gpu}`);
 const dpr = gpu === 'software' ? 3 : 2;
 // Title → Play (Tab, Enter) → modes: Learn, Journey, Daily Court, Practice (Tab ×4, Enter)
 // → setup: Ruleset, Opponent, Your house, Back, Take your seat (Tab ×5, Enter).
-const toPractice = [['shot', 'title'], ['key', 'Tab'], ['key', 'Enter'], ['wait', 1200], ['shot', 'modes'],
+const toPractice = [['shot', 'title'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Enter'], ['wait', 1200], ['shot', 'modes'],
   ...Array(4).fill(['key', 'Tab']), ['key', 'Enter'], ['wait', 1200], ['shot', 'practice'],
   ...Array(5).fill(['key', 'Tab']), ['key', 'Enter'], ['wait', 4000], ['shot', 'game']];
-// The cursor starts on b1: Down, Down reaches d3, a front piece of Ivory's; Down again its e4.
-const play = [['key', 'ArrowDown'], ['key', 'ArrowDown'], ['shot', 'board'], ['key', 'Enter'], ['shot', 'selected'],
-  ['key', 'ArrowDown'], ['key', 'Enter'], ['wait', 2500], ['shot', 'moved']];
+// The cursor starts on b1: Up, Up reaches d3, a front piece of Ivory's; Up again its e4.
+const play = [['key', 'ArrowUp'], ['key', 'ArrowUp'], ['shot', 'board'], ['key', 'Enter'], ['shot', 'selected'],
+  ['key', 'ArrowUp'], ['key', 'Enter'], ['wait', 2500], ['shot', 'moved']];
 const views = [
   { name: 'desktop', viewport: { width: 1366, height: 768 }, steps: [...toPractice, ...play, ['key', 'Escape'], ['shot', 'pause']] },
   { name: 'phone', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, steps: [...toPractice, ...play, ['tap', 0.62, 0.96], ['shot', 'drawer'], ['key', 'Escape'], ['shot', 'pause']] },

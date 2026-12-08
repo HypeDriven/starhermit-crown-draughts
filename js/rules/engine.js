@@ -40,9 +40,76 @@ export const RULESETS = {
     playersLabel: '2–4 players',
     description: 'Four houses strike from four sides of a 10×10 court. Last house standing wins.',
   },
+  international: {
+    id: 'international', name: 'International draughts', size: 10, playerCount: 2, homeRows: 4, drawPlies: 100,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true, priority: 'count',
+    description: 'Flying kings on a 10×10 board. Take the longest capture.',
+  },
+  english: {
+    id: 'english', name: 'English draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 80, first: 1,
+    playersLabel: '2 players', forwardCapture: true, promotion: 'stop',
+    description: 'Onyx starts. Men capture forward and kings move one square.',
+  },
+  russian: {
+    id: 'russian', name: 'Russian draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 120,
+    playersLabel: '2 players', flying: true, promotion: 'during', delayedCapture: true,
+    description: 'Flying kings, any complete capture, and promotion during a chain.',
+  },
+  brazilian: {
+    id: 'brazilian', name: 'Brazilian draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 120,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true, priority: 'count',
+    description: 'Flying kings on an 8×8 board. Take the longest capture.',
+  },
+  turkish: {
+    id: 'turkish', name: 'Turkish draughts', size: 8, playerCount: 2, homeRows: 2, drawPlies: 100,
+    playersLabel: '2 players', orthogonal: true, flying: true, promotion: 'end', priority: 'count',
+    description: 'Play on every square. Move and capture along rows and columns.',
+  },
+  frisian: {
+    id: 'frisian', name: 'Frisian draughts', size: 10, playerCount: 2, homeRows: 4, drawPlies: 100,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true, priority: 'frisian',
+    description: 'Capture diagonally, horizontally, or vertically. Take the most valuable chain.',
+  },
+  anti: {
+    id: 'anti', name: 'Antidraughts', size: 10, playerCount: 2, homeRows: 4, drawPlies: null,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true, priority: 'count', loseToWin: true,
+    description: 'Lose all your pieces or run out of legal moves to win.',
+  },
+  pool: {
+    id: 'pool', name: 'Pool checkers', size: 8, playerCount: 2, homeRows: 3, drawPlies: 80, first: 1,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true,
+    description: 'Onyx starts. Flying kings and backward captures, with free choice of a complete chain.',
+  },
+  spanish: {
+    id: 'spanish', name: 'Spanish draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 80, parity: 0,
+    playersLabel: '2 players', flying: true, forwardCapture: true, promotion: 'stop', delayedCapture: true, priority: 'quality',
+    description: 'Men capture forward. Take the most pieces, then the most kings.',
+  },
+  italian: {
+    id: 'italian', name: 'Italian draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 80, parity: 0,
+    playersLabel: '2 players', forwardCapture: true, cannotTakeKing: true, promotion: 'stop', delayedCapture: true, priority: 'italian',
+    description: 'Short kings, and only kings can capture another king.',
+  },
+  canadian: {
+    id: 'canadian', name: 'Canadian draughts', size: 12, playerCount: 2, homeRows: 5, drawPlies: 100,
+    playersLabel: '2 players', flying: true, promotion: 'end', delayedCapture: true, priority: 'count',
+    description: 'Thirty pieces per house on a 12×12 board. Take the longest capture.',
+  },
+  czech: {
+    id: 'czech', name: 'Czech draughts', size: 8, playerCount: 2, homeRows: 3, drawPlies: 80,
+    playersLabel: '2 players', flying: true, forwardCapture: true, promotion: 'stop', delayedCapture: true, priority: 'king',
+    description: 'Men capture forward. A king must take a capture if it can.',
+  },
+  thai: {
+    id: 'thai', name: 'Thai draughts', size: 8, playerCount: 2, homeRows: 2, drawPlies: 80, first: 1,
+    playersLabel: '2 players', flying: true, forwardCapture: true, closeLanding: true, promotion: 'stop',
+    description: 'Eight pieces per house. Flying kings land just behind a capture.',
+  },
 };
 
 const DIAGS = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+const ORTHOGONAL = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const FRISIAN_CAPTURES = DIAGS.concat([[2, 0], [-2, 0], [0, 2], [0, -2]]);
 export const PLAYER_COLORS = ['ivory', 'onyx', 'jade', 'ember'];
 
 // ---------------------------------------------------------------------------
@@ -59,14 +126,16 @@ export function playerDef(ruleset, i) {
   ][i];
 }
 
-export function moveDirs(def, crowned) {
+export function moveDirs(def, crowned, ruleset) {
+  if (ruleset?.orthogonal) return crowned ? ORTHOGONAL : [[def.dir, 0], [0, 1], [0, -1]];
   if (crowned) return DIAGS;
   if (def.axis === 'r') return [[def.dir, -1], [def.dir, +1]];
   return [[-1, def.dir], [+1, def.dir]];
 }
 
-export function isPlayable(size, r, c) {
-  return r >= 0 && c >= 0 && r < size && c < size && ((r + c) & 1) === 1;
+export function isPlayable(size, r, c, ruleset) {
+  const detail = RULESETS[ruleset];
+  return r >= 0 && c >= 0 && r < size && c < size && (!!detail?.orthogonal || ((r + c) & 1) === (detail?.parity ?? 1));
 }
 
 export function isPromotionSquare(def, size, r, c) {
@@ -74,7 +143,7 @@ export function isPromotionSquare(def, size, r, c) {
   return def.dir === +1 ? coord === size - 1 : coord === 0;
 }
 
-const COL_LETTERS = 'abcdefghij';
+const COL_LETTERS = 'abcdefghijkl';
 export function squareName(r, c) {
   return `${COL_LETTERS[c]}${r + 1}`;
 }
@@ -87,14 +156,16 @@ function initialPieces(ruleset) {
   const size = ruleset.size;
   const pieces = [];
   let id = 0;
+  const margin = ruleset.orthogonal ? 1 : 0;
   for (let p = 0; p < ruleset.playerCount; p++) {
     const def = playerDef(ruleset, p);
     for (let a = 0; a < size; a++) {
       for (let b = 0; b < size; b++) {
         let r, c;
         if (ruleset.playerCount === 2) {
-          if (def.dir === +1) { if (a >= ruleset.homeRows) continue; r = a; }
-          else { if (a < size - ruleset.homeRows) continue; r = a; }
+          const distance = def.dir === 1 ? a : size - 1 - a;
+          if (distance < margin || distance >= ruleset.homeRows + margin) continue;
+          r = a;
           c = b;
         } else {
           if (a >= ruleset.homeRows) continue;
@@ -103,7 +174,7 @@ function initialPieces(ruleset) {
           if (mid > size - 3) continue;
           if (def.axis === 'r') { r = near; c = mid; } else { c = near; r = mid; }
         }
-        if (isPlayable(size, r, c)) pieces.push({ id: id++, owner: p, r, c, crowned: false, captured: false });
+        if (isPlayable(size, r, c, ruleset.id)) pieces.push({ id: id++, owner: p, r, c, crowned: false, captured: false });
       }
     }
   }
@@ -141,7 +212,7 @@ export function createGame(opts = {}) {
     size: ruleset.size,
     seed,
     players, pieces,
-    turn: opts.setup?.turn ?? 0,
+    turn: opts.setup?.turn ?? ruleset.first ?? 0,
     ply: 0,
     sinceProgress: 0,
     rep: {},
@@ -173,7 +244,7 @@ export function createGame(opts = {}) {
 export function validateSetup(state) {
   const seen = new Set();
   for (const p of state.pieces) {
-    if (!isPlayable(state.size, p.r, p.c)) return `piece ${p.id} on unplayable square ${p.r},${p.c}`;
+    if (!isPlayable(state.size, p.r, p.c, state.ruleset)) return `piece ${p.id} on unplayable square ${p.r},${p.c}`;
     const key = p.r * state.size + p.c;
     if (seen.has(key)) return `two pieces share square ${p.r},${p.c}`;
     seen.add(key);
@@ -251,31 +322,139 @@ function genCapturesForPiece(state, board, piece, out) {
   board[startR * size + startC] = piece.id;
 }
 
+function genVariantCaptures(state, board, piece, ruleset, out) {
+  const size = state.size;
+  const owner = state.players[piece.owner];
+  const from = [piece.r, piece.c];
+  const path = [];
+  const captures = [];
+  board[piece.r * size + piece.c] = -1;
+
+  function search(r, c, king, previousR = 0, previousC = 0) {
+    const dirs = ruleset.orthogonal || (!king && ruleset.forwardCapture) ? moveDirs(owner, king, ruleset)
+      : ruleset.priority === 'frisian' ? FRISIAN_CAPTURES : DIAGS;
+    let continued = false;
+    for (const [dr, dc] of dirs) {
+      if (ruleset.orthogonal && dr === -previousR && dc === -previousC) continue;
+      let vr = r + dr, vc = c + dc;
+      if (!isPlayable(size, vr, vc, state.ruleset)) continue;
+      const flies = king && ruleset.flying;
+      if (flies) {
+        while (board[vr * size + vc] === -1) {
+          vr += dr; vc += dc;
+          if (!isPlayable(size, vr, vc, state.ruleset)) break;
+        }
+        if (!isPlayable(size, vr, vc, state.ruleset)) continue;
+      }
+      const index = vr * size + vc;
+      const victim = board[index];
+      if (victim < 0 || state.pieces[victim].owner === piece.owner || captures.includes(victim)) continue;
+      if (ruleset.cannotTakeKing && !king && state.pieces[victim].crowned) continue;
+      let tr = vr + dr, tc = vc + dc;
+      while (isPlayable(size, tr, tc, state.ruleset) && board[tr * size + tc] === -1) {
+        if (!ruleset.delayedCapture) board[index] = -1;
+        path.push([tr, tc]);
+        captures.push(victim);
+        const promotionSquare = !king && isPromotionSquare(owner, size, tr, tc);
+        if (promotionSquare && ruleset.promotion === 'stop') emit(tr, tc, king);
+        else search(tr, tc, king || (promotionSquare && ruleset.promotion === 'during'), dr, dc);
+        continued = true;
+        captures.pop();
+        path.pop();
+        board[index] = victim;
+        if (!flies || ruleset.closeLanding) break;
+        tr += dr; tc += dc;
+      }
+    }
+    if (!continued && captures.length) emit(r, c, king);
+  }
+  function emit(r, c, king) {
+    out.push({
+      type: 'move', piece: piece.id, from, path: path.slice(), captures: captures.slice(),
+      crowns: !piece.crowned && (king || isPromotionSquare(owner, size, r, c)),
+    });
+  }
+  search(piece.r, piece.c, piece.crowned);
+  board[piece.r * size + piece.c] = piece.id;
+}
+
+function prioritizedCaptures(state, captures, priority) {
+  if (!priority) return captures;
+  let best = -1;
+  const scores = captures.map((action) => {
+    let score = action.captures.length;
+    const crownMover = state.pieces[action.piece].crowned ? 1 : 0;
+    const kings = action.captures.filter((id) => state.pieces[id].crowned).length;
+    if (priority === 'frisian') {
+      // A set of kings is slightly weaker than twice as many men. A king
+      // that can take an equal-value chain has priority over a man.
+      score = (score + kings) * 4 - (kings ? 2 : 0) + crownMover;
+    } else if (priority === 'quality') score = score * 100 + kings;
+    else if (priority === 'king') score = crownMover;
+    else if (priority === 'italian') {
+      const earlyKings = action.captures.reduce((code, id) => code * 2 + (state.pieces[id].crowned ? 1 : 0), 0);
+      score = score * 100000000 + crownMover * 1000000 + kings * 10000 + earlyKings;
+    }
+    best = Math.max(best, score);
+    return score;
+  });
+  return captures.filter((_, i) => scores[i] === best);
+}
+
+function frisianKingLimit(state, playerId) {
+  if (!state.pieces.some((piece) => piece.owner === playerId && !piece.captured && !piece.crowned)) return null;
+  let repeated = null, count = 0;
+  for (let i = state.log.length - 1; i >= 0; i--) {
+    const entry = state.log[i];
+    if (entry.t !== 'm') continue;
+    const piece = state.pieces[entry.p];
+    if (piece.owner !== playerId) continue;
+    if (entry.caps.length || entry.cr || !piece.crowned || piece.captured || (repeated !== null && repeated !== piece.id)) return null;
+    repeated = piece.id;
+    if (++count === 3) return repeated;
+  }
+  return null;
+}
+
 /** All legal move actions for a player (defaults to the side to move). */
 export function legalActions(state, playerId = state.turn) {
   if (state.phase !== 'active') return [];
   const pl = state.players[playerId];
   if (!pl || pl.eliminated) return [];
   const size = state.size;
+  const ruleset = RULESETS[state.ruleset];
   const board = buildBoard(state);
   const captures = [];
   for (const piece of state.pieces) {
     if (piece.captured || piece.owner !== playerId) continue;
-    genCapturesForPiece(state, board, piece, captures);
+    if (ruleset.promotion) genVariantCaptures(state, board, piece, ruleset, captures);
+    else genCapturesForPiece(state, board, piece, captures);
   }
-  if (captures.length) return captures;
+  if (captures.length) return prioritizedCaptures(state, captures, ruleset.priority);
   const quiet = [];
+  const blockedKing = ruleset.priority === 'frisian' ? frisianKingLimit(state, playerId) : null;
   for (const piece of state.pieces) {
-    if (piece.captured || piece.owner !== playerId) continue;
-    for (const [dr, dc] of moveDirs(pl, piece.crowned)) {
-      const tr = piece.r + dr, tc = piece.c + dc;
-      if (!isPlayable(size, tr, tc)) continue;
-      if (board[tr * size + tc] !== -1) continue;
-      quiet.push({
-        type: 'move', piece: piece.id,
-        from: [piece.r, piece.c], path: [[tr, tc]], captures: [],
-        crowns: !piece.crowned && isPromotionSquare(pl, size, tr, tc),
-      });
+    if (piece.captured || piece.owner !== playerId || piece.id === blockedKing) continue;
+    for (const [dr, dc] of moveDirs(pl, piece.crowned, ruleset)) {
+      let tr = piece.r + dr, tc = piece.c + dc;
+      while (isPlayable(size, tr, tc, state.ruleset) && board[tr * size + tc] === -1) {
+        quiet.push({
+          type: 'move', piece: piece.id,
+          from: [piece.r, piece.c], path: [[tr, tc]], captures: [],
+          crowns: !piece.crowned && isPromotionSquare(pl, size, tr, tc),
+        });
+        if (!piece.crowned || !ruleset.flying) break;
+        tr += dr; tc += dc;
+      }
+    }
+  }
+  if (!quiet.length && blockedKing !== null) {
+    // The same king may move again when the rest of the house is blocked.
+    const piece = state.pieces[blockedKing];
+    for (const [dr, dc] of DIAGS) {
+      for (let tr = piece.r + dr, tc = piece.c + dc; isPlayable(size, tr, tc) && board[tr * size + tc] === -1; tr += dr, tc += dc) {
+        quiet.push({ type: 'move', piece: piece.id, from: [piece.r, piece.c], path: [[tr, tc]], captures: [], crowns: false });
+      }
     }
   }
   return quiet;
@@ -305,7 +484,7 @@ const fail = (reason) => ({ ok: false, reason });
  * { ok:false, reason }. Reasons are stable machine strings the UI translates
  * into explanations.
  */
-export function validateAction(state, action) {
+export function validateAction(state, action, { allowOutOfTurnResign = false } = {}) {
   if (!action || typeof action !== 'object' || typeof action.type !== 'string') return fail('bad-format');
   if (state.phase !== 'active') return fail('game-over');
   switch (action.type) {
@@ -313,7 +492,7 @@ export function validateAction(state, action) {
     case 'resign': {
       const p = state.players[action.player];
       if (!p || p.eliminated) return fail('no-such-player');
-      if (action.player !== state.turn) return fail('not-your-turn');
+      if (!allowOutOfTurnResign && action.player !== state.turn) return fail('not-your-turn');
       return { ok: true };
     }
     case 'offerDraw': {
@@ -357,7 +536,12 @@ function classifyMoveError(state, action, legal) {
   const p = state.pieces[action.piece];
   const anyCapture = legal.some((a) => a.captures.length > 0);
   const step = action.path[0];
-  if (!isPlayable(state.size, step[0], step[1])) return fail('illegal-target');
+  if (!isPlayable(state.size, step[0], step[1], state.ruleset)) return fail('illegal-target');
+  if (RULESETS[state.ruleset].promotion) {
+    if (legal.some((a) => a.piece === action.piece && a.path.length > action.path.length &&
+      samePath(a.path.slice(0, action.path.length), action.path))) return fail('incomplete-chain');
+    return fail(anyCapture ? 'must-capture' : 'illegal-target');
+  }
   const dr = step[0] - p.r, dc = step[1] - p.c;
   const ad = Math.abs(dr);
   if (ad !== Math.abs(dc) || (ad !== 1 && ad !== 2)) return fail('illegal-target');
@@ -444,11 +628,14 @@ export function applyInPlace(state, action, commandId = null) {
       state.pendingDraw = null;
       state.sinceProgress = (action.captures.length > 0 || token.promoted) ? 0 : state.sinceProgress + 1;
       state.log.push({ t: 'm', c: commandId, p: action.piece, path: action.path, caps: action.captures, cr: action.crowns ? 1 : 0 });
-      if (state.sinceProgress >= RULESETS[state.ruleset].drawPlies) {
+      const variants = RULESETS[state.ruleset];
+      if (variants.drawPlies !== null && state.sinceProgress >= variants.drawPlies) {
         setResult(state, null, 'move-limit');
         break;
       }
       advanceTurn(state, token);
+      if (state.phase === 'active' && variants.orthogonal &&
+          state.pieces.filter((piece) => !piece.captured).length === 2) setResult(state, null, 'material-draw');
       if (state.phase === 'active') {
         const key = positionKey(state);
         token.repKey = key;
@@ -542,7 +729,10 @@ function eliminatePlayer(state, playerId, reason, token) {
     }
   }
   const alive = state.players.filter((p) => !p.eliminated);
-  if (alive.length === 1) setResult(state, alive[0].id, reason);
+  if (alive.length === 1) {
+    const winningElimination = RULESETS[state.ruleset].loseToWin && (reason === 'elimination' || reason === 'immobilized');
+    setResult(state, winningElimination ? playerId : alive[0].id, reason);
+  }
   else if (alive.length === 0) setResult(state, null, 'mutual-elimination');
   else if (state.turn === playerId) advanceTurn(state, token);
 }
@@ -802,12 +992,13 @@ export function describeAction(state, action) {
 
 export const TERMINAL_REASON_TEXT = {
   elimination: 'all opposing pieces were captured',
-  immobilized: 'the opponent had no legal move',
+  immobilized: 'no legal move was left',
   resignation: 'a house resigned',
   timeout: 'time expired',
   agreement: 'draw agreed by both houses',
   repetition: 'the same position occurred three times',
   'move-limit': 'no capture or crowning within the move limit',
+  'material-draw': 'one piece remains on each side',
   'mutual-elimination': 'no houses remained',
   abandoned: 'a player left and did not return',
 };

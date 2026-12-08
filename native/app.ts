@@ -4,7 +4,7 @@
 // in-round HUD state (move log, chat, clocks, the lesson coach, toasts,
 // the countdown) and the dialogs. native/screens.ts draws it every frame
 // with starhermit:ui; native/main.ts routes input to it.
-import { clipboard, frame, preferences } from "starhermit:engine";
+import { clipboard, files, frame, preferences } from "starhermit:engine";
 import { requestSignIn } from "starhermit:platform";
 import { vibrate as padVibrate } from "starhermit:input";
 import * as ui from "starhermit:ui";
@@ -13,7 +13,10 @@ import { HostedSessionClient as HostedJs } from "../js/core/hosted.js";
 import { applyRoundResult } from "../js/core/progress.js";
 import { dailyDefinition, utcDateKey } from "../js/content/daily.js";
 import { contentSetup, JOURNEY_STAGES } from "../js/content/index.js";
-import { playerStats } from "../js/rules/engine.js";
+import { eloDelta, playerStats } from "../js/rules/engine.js";
+import { openStudy as readStudy, roundStudy } from "../js/core/studies.js";
+import { readPdn, writePdn } from "../js/core/pdn.js";
+import { analyzeNext, editorStudy, nextTactic, puzzleSquare, saveStudy, tacticStudy, viewStudy, type Editor, type Study, type StudyView } from "./studies.ts";
 import { AI_LEVELS, RULESETS, THEMES, lessonById } from "./data.ts";
 import { N, P, SH, T } from "./i18n.ts";
 import { GameController, type GameHost } from "./game.ts";
@@ -21,12 +24,15 @@ import * as render from "./render.ts";
 import * as audio from "./audio.ts";
 import * as platform from "./platform.ts";
 import { setPalette } from "./style.ts";
+import { closeRatedLobby, openRatedLobby, refreshStandings } from "./league.ts";
+import { answerCorrespondence, closeCorrespondence, openCorrespondence } from "./correspondence.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 
 export type Screen = "title" | "modes" | "practice" | "local" | "journey" | "stage-setup" | "learn" | "challenges"
-  | "challenge-setup" | "daily" | "lobby" | "table-room" | "results" | "game";
+  | "challenge-setup" | "daily" | "lobby" | "table-room" | "events" | "event-boards" | "results" | "game" | "studies" | "study" | "editor" | "tactics" | "rated" | "leagues"
+  | "correspondence" | "replies";
 export type Modal =
   | { kind: "pause" }
   | { kind: "settings"; tab: number }
@@ -53,6 +59,7 @@ export const app = {
   session: null as Any,
   game: null as GameController | null,
   hostedClient: null as Any,
+  eventBusy: false,
   lastConfig: null as Any,
   lessonRun: null as { lesson: Any; stepIndex: number } | null,
   dailyDef: null as Any,
@@ -66,6 +73,7 @@ export const app = {
   coach: null as null | { title: string; text: string; kind: "read" | "action" | "done" },
   countdown: null as null | { steps: string[]; i: number; next: number; stepMs: number; session: Any },
   lastResults: null as null | { over: Any; config: Any; outcome: Any },
+  review: null as StudyView | null,
   lbResult: null as null | { posted: boolean; rank: number | null },
   lbPending: false,
   drawer: null as null | "left" | "right",
@@ -94,7 +102,10 @@ export function announce(msg: string, assertive = false): void {
 
 // ------------------------------------------------------------------ navigation
 export function go(screen: Screen, data?: Any): void {
+  if (app.screen === "rated" && screen !== "rated") closeRatedLobby();
+  if (app.screen === "correspondence" && screen !== "correspondence") closeCorrespondence();
   app.screen = screen;
+  render.setBoardVisible(screen !== "editor" && screen !== "study" && screen !== "replies");
   app.forms = {};
   app.screenData = data ?? null;
   app.scrollTop = frame().frame;
@@ -104,6 +115,7 @@ export function go(screen: Screen, data?: Any): void {
     title: N("Crown Draughts"), modes: N("Choose your court"), practice: N("Practice"), local: N("Pass & Play"),
     journey: N("Journey"), learn: N("Learn the court"), challenges: N("Challenges"), lobby: N("Hosted play"),
     "table-room": N("Your table"), daily: N("Daily Court"),
+    events: N("Hosted events"), "event-boards": N("Event boards"),
   };
   const name = names[screen];
   if (name) announce(T("{name} screen", { name: T(name) }));
@@ -276,6 +288,11 @@ export function tick(): void {
     }
   }
   const t = nowMs();
+  const hosted = app.hostedClient;
+  if (hosted && app.session === hosted && hosted.state?.phase === "active") {
+    host.updateClocks(hosted.clockAtTime(platform.nowMs()), hosted.turn);
+  }
+  if (app.screen === "study" && app.review?.cursor) analyzeNext(app.review);
   app.toasts = app.toasts.filter((x) => x.until > t);
 }
 
@@ -337,6 +354,115 @@ export function startLocal({ ruleset, names, count, challengeId }: { ruleset: st
     mode: challengeId ? "challenge" : "local", ruleset, seed: (Math.random() * 0xffffffff) >>> 0,
     players, contentId: challengeId || `local-${ruleset}`, theme: app.settings.theme, ranked: false,
   });
+}
+
+export function openReview(): void {
+  const s = app.session;
+  if (!s?.state) return;
+  const study = readStudy(roundStudy(s.state, s.config));
+  if (study) openStudy(study, "results");
+}
+
+export async function downloadPdn(): Promise<void> {
+  const s = app.session;
+  if (!s?.state) return;
+  try {
+    const pdn = writePdn(s.state, s.config, app.lastResults?.over || s.state.result);
+    if (pdn) { await files.saveAs("crown-draughts.pdn", pdn, { type: "application/x-draughts-pdn" }); return; }
+  } catch { /* native and browser file operations can both fail */ }
+  toast(T("Could not save the PDN file."), "warn");
+}
+
+export async function openPdn(): Promise<void> {
+  try {
+    const file = await files.open({ accept: [".pdn"] });
+    if (!file || app.screen !== "studies") return;
+    const replay = file.bytes.length <= 400000 ? readPdn(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)) : null;
+    if (replay) {
+      openStudy(replay.study);
+      if (app.review) app.review.pdnResult = replay.result;
+      return;
+    }
+  } catch { /* malformed file or unavailable picker */ }
+  if (app.screen === "studies") toast(T("Could not open a game from that PDN file."), "warn");
+}
+
+export function openStudy(study: Study, from: StudyView["back"] = "studies"): void {
+  app.review = viewStudy(study, from);
+  go("study");
+}
+
+export function closeStudy(): void {
+  const back = app.review?.rated ? "tactics" : app.review?.back ?? "studies";
+  app.review = null;
+  go(back);
+}
+
+export function saveNamedStudy(study: Study, name: string): void {
+  const clean = { ...study, name: name.trim().slice(0, 48) || study.name };
+  const saved = saveStudy(clean);
+  toast(saved ? T("Study saved.") : T("Could not save the study."), saved ? "ok" : "warn");
+}
+
+export function copyStudy(study: Study): void {
+  try {
+    clipboard.writeText(JSON.stringify(study));
+    toast(T("Study copied."));
+  } catch { toast(T("Could not copy the study."), "warn"); }
+}
+
+export function importStudy(text: string): boolean {
+  const study = readStudy(text);
+  if (!study) {
+    toast(T("No valid study on the clipboard."), "warn");
+    return false;
+  }
+  openStudy(study);
+  return true;
+}
+
+export function playEditedPosition(editor: Editor, side: number, level: string): void {
+  const study = editorStudy(editor, "line");
+  if (!study) { toast(T("Set a legal position with a move for the side to play."), "warn"); return; }
+  const human = { name: app.profile.name, kind: "human" };
+  const ai = { name: AI_LEVELS[level].name, kind: "ai", aiLevel: level };
+  startSession({
+    mode: "editor", ruleset: study.ruleset, seed: study.seed, setup: study.setup,
+    contentId: "custom-position", players: side === 0 ? [human, ai] : [ai, human], theme: app.settings.theme,
+    ranked: false,
+  });
+}
+
+export function saveEditedPuzzle(editor: Editor): void {
+  const study = editorStudy(editor, "best-move");
+  if (!study) { toast(T("Set a legal position with a move for the side to play."), "warn"); return; }
+  saveNamedStudy(study, editor.name);
+  openStudy(study);
+}
+
+export function startTactic(): void {
+  const profile = app.profile.puzzles;
+  const puzzle = nextTactic(profile.rating, profile.recent);
+  const study = puzzle && tacticStudy(puzzle);
+  if (!puzzle || !study) return;
+  openStudy(study);
+  app.review!.rated = { puzzle, change: null };
+}
+
+export function playPuzzleSquare(r: number, c: number): void {
+  const view = app.review;
+  if (!view) return;
+  const solved = puzzleSquare(view, r, c);
+  const rated = view.rated;
+  if (solved === null || !rated || rated.change !== null) return;
+  const profile = app.profile.puzzles;
+  const next = Math.max(100, profile.rating + eloDelta(profile.rating, rated.puzzle.rating, solved ? 1 : 0, 32));
+  rated.change = next - profile.rating;
+  profile.rating = next;
+  profile.attempts++;
+  if (solved) profile.solved++;
+  profile.recent = [rated.puzzle.id, ...profile.recent.filter((id: string) => id !== rated.puzzle.id)].slice(0, 12);
+  saveProfile();
 }
 
 // --- lessons -----------------------------------------------------------------------------------
@@ -406,30 +532,101 @@ function lessonComplete(): void {
 
 // --- hosted tables ----------------------------------------------------------------------------------
 function wireHosted(client: Any): void {
-  client.on("over", (over: Any) => onGameOver(over));
+  client.on("event", () => {
+    if (client === app.hostedClient && app.screen === "table-room") go("event-boards");
+  });
+  client.on("over", (over: Any) => {
+    if (client !== app.hostedClient || app.session === client) return;
+    enterHostedGame();
+    onGameOver(over);
+  });
   client.on("authLost", () => showSessionExpired(false));
   client.on("termsRequired", () => showSessionExpired(true));
   client.on("unavailable", () => {
+    if (client !== app.hostedClient) return;
     toast(T("This table is no longer available — host a new one or join another."), "warn", 6000);
-    if (app.screen === "table-room") leaveHosted();
+    if (app.screen === "table-room" || app.screen === "rated" || (client.eventKind && !client.event?.finished)) leaveHosted();
+    else if (app.screen === "correspondence") {
+      client.leave();
+      app.hostedClient = null;
+    }
   });
-  client.on("state", () => { if (client === app.hostedClient && client.phase === "active" && app.screen !== "game") enterHostedGame(); });
+  client.on("state", () => { if (client === app.hostedClient && client.phase === "active" && app.session !== client) enterHostedGame(); });
+}
+
+export function openHostedSession(id: string): void {
+  app.hostedClient?.leave();
+  app.hostedClient = HostedSessionClient.forSession(platform.roomsAdapter, id);
+  wireHosted(app.hostedClient);
+  app.hostedClient.connect();
+}
+
+export function showRatedLobby(): void {
+  go("rated");
+  openRatedLobby((id) => {
+    if (app.screen !== "rated") return;
+    closeRatedLobby();
+    openHostedSession(id);
+  });
+}
+
+export function showCorrespondence(): void {
+  exitToTitle("correspondence");
+  openCorrespondence();
+}
+
+export async function replyToCorrespondenceInvite(id: string, accepted: boolean): Promise<void> {
+  const session = await answerCorrespondence(id, accepted);
+  if (session && app.screen === "correspondence") openHostedSession(session);
+}
+
+export function showLeagues(): void {
+  go("leagues");
+  void refreshStandings();
 }
 async function enterTableRoom(client: Any): Promise<void> {
   app.hostedClient = client;
-  client.connect();
-  wireHosted(client);
-  await client.refresh();
   app.friends = null;
   go("table-room", client);
+  wireHosted(client);
+  client.connect();
+  await client.refresh();
   if (client.isHost) loadFriends();
 }
-export async function hostTable(state: { ruleset: string; listed: boolean; clock: boolean }): Promise<void> {
+export async function hostTable(state: { ruleset: string; listed: boolean; clock: number }): Promise<void> {
   const res = await HostedSessionClient.create(platform.roomsAdapter, {
-    ruleset: state.ruleset, name: app.profile.name, listed: state.listed, clockMs: null, turnDeadlineMs: state.clock ? 90000 : null,
+    ruleset: state.ruleset, name: app.profile.name, listed: state.listed,
+    clockMs: state.clock > 0 ? state.clock * 60000 : null, turnDeadlineMs: state.clock === -1 ? 90000 : null,
   });
   if (!res.ok) { toast(T("Could not create table"), "warn"); return; }
   await enterTableRoom(res.client);
+}
+export function showEvents(): void {
+  go("events");
+  if (platform.signedIn()) loadInvites();
+}
+export async function hostEvent(kind: "arena" | "simul", minutes: number, seats: number): Promise<void> {
+  if (app.eventBusy || app.screen !== "events") return;
+  app.eventBusy = true;
+  try {
+    const res = await HostedSessionClient.create(platform.roomsAdapter, {
+      ruleset: "duel", name: app.profile.name, listed: false, event: kind, minutes, seats,
+    });
+    if (!res.ok) toast(T("Could not create table"), "warn");
+    else if (app.screen === "events") await enterTableRoom(res.client);
+    else res.client?.leave();
+  } finally { app.eventBusy = false; }
+}
+export async function resumeEvent(): Promise<void> {
+  if (app.eventBusy || app.screen !== "events") return;
+  app.eventBusy = true;
+  try {
+    const room = await platform.roomsAdapter.myEventRoom();
+    if (app.screen !== "events") return;
+    if (!room.ok) { toast(T("No event to resume"), "warn"); return; }
+    const result = HostedSessionClient.fromRoom(platform.roomsAdapter, room, { name: app.profile.name });
+    if (result.ok) await enterTableRoom(result.client);
+  } finally { app.eventBusy = false; }
 }
 export async function quickJoinTable(): Promise<void> {
   const res = await HostedSessionClient.join(platform.roomsAdapter, { name: app.profile.name });
@@ -467,6 +664,7 @@ export async function inviteFriend(f: { userId: string; invited?: boolean; busy?
   else toast(P("inviteFailed"), "warn");
 }
 export async function startHostedRound(): Promise<void> {
+  if (app.hostedClient?.eventKind && app.hostedClient.players.length < 3) return;
   const res = await app.hostedClient?.startGame();
   if (res && !res.ok) toast(res.error === "only the host can start" ? T("Only the host can start the round.") : T("Could not start"), "warn");
 }
@@ -477,17 +675,43 @@ function enterHostedGame(): void {
   app.session = app.hostedClient;
   app.lastConfig = app.hostedClient.config;
   resetHud();
+  if (app.hostedClient.eventKind) app.log = app.hostedClient.boardHistory();
   app.game = new GameController(host, app.hostedClient, { onOver: (over) => onGameOver(over) });
   applyTheme(app.settings.theme);
   go("game");
   app.game.begin();
   audio.play("roundStart");
-  toast(T("Round started. Good luck!"), "ok");
+  if (!app.hostedClient.correspondence && !app.hostedClient.eventKind) toast(T("Round started. Good luck!"), "ok");
+}
+export function showEventBoards(): void {
+  const client = app.hostedClient;
+  if (!client?.eventKind) return;
+  teardownGame();
+  client.closeEventBoard();
+  app.modals = [];
+  app.paused = false;
+  attractBoard();
+  go("event-boards");
+}
+export function openEventBoard(id: number): void {
+  if (app.screen !== "event-boards" || !app.hostedClient?.openEventBoard(id)) {
+    toast(T("Connecting to the match…"), "note");
+  }
 }
 export function leaveHosted(): void {
+  const event = app.hostedClient?.eventKind;
+  if (event) { exitToTitle("events"); loadInvites(); return; }
   app.hostedClient?.leave();
   app.hostedClient = null;
   go("lobby");
+}
+export async function leaveEvent(): Promise<void> {
+  const client = app.hostedClient;
+  if (!client?.eventKind) return;
+  if (!client.event?.finished && !await confirmDialog({
+    title: T("Leave event"), body: T("Leaving forfeits your open boards."), confirmLabel: T("Leave"),
+  })) return;
+  if (app.hostedClient === client) leaveHosted();
 }
 export async function sendChat(): Promise<void> {
   const text = app.chatDraft.trim();
@@ -508,14 +732,22 @@ export function signIn(): void {
 
 // --- the round's end and the results ------------------------------------------------------------
 function onGameOver(over: Any): void {
+  if (app.hostedClient?.eventKind) {
+    const won = over.winner === app.hostedClient.seat;
+    showEventBoards();
+    toast(over.reason === "event-time" ? T("Event ended") : over.winner === null ? T("A Truce") : won ? T("Victory") : T("Defeat"),
+      won ? "ok" : "note");
+    return;
+  }
   const config = app.session.config;
   const humanSeats = config.players.map((p: Any, i: number) => ({ ...p, seat: i })).filter((p: Any) => p.kind === "human");
   const localMultiplayer = !app.hostedClient && humanSeats.length > 1;
   const mySeat = app.hostedClient ? app.hostedClient.seat : (humanSeats[0]?.seat ?? 0);
   const iWon = localMultiplayer ? false : over.winner === mySeat;
   over.winnerName = over.winner != null ? (config.players[over.winner]?.name || `House ${over.winner + 1}`) : null;
-  let outcome: Any = { mySeat, iWon, localMultiplayer, stars: 0, ratingDelta: 0, unlocked: [], mastery: [], nextAction: null };
-  if (config.mode !== "hosted" && config.mode !== "lesson") {
+  let outcome: Any = { mySeat, iWon, localMultiplayer, stars: 0, ratingDelta: over.ratingChanges?.[mySeat] ?? 0,
+    unlocked: [], mastery: [], nextAction: null };
+  if (config.mode !== "hosted" && config.mode !== "lesson" && config.mode !== "editor") {
     const stats = playerStats(app.session.state);
     const progress = platform.getProgress();
     const applied = applyRoundResult(progress, app.profile, config, over, stats);
@@ -559,7 +791,7 @@ function showResults(over: Any, config: Any, outcome: Any): void {
   announce(`${over.winner === null ? T("Draw") : outcome.iWon ? T("Victory") : T("Round over")}. ${T(over.reasonText)}`, true);
   // Signed in, a finished solo round against the AI (not a lesson, Pass &
   // Play or a hosted table) posts the player's total to the high-score board.
-  const solo = config.mode !== "hosted" && config.mode !== "lesson" && !outcome.localMultiplayer;
+  const solo = config.mode !== "hosted" && config.mode !== "lesson" && config.mode !== "editor" && !outcome.localMultiplayer;
   const brk = over.breakdowns && over.breakdowns[outcome.mySeat];
   app.lbResult = null;
   app.lbPending = false;
@@ -572,7 +804,7 @@ function showResults(over: Any, config: Any, outcome: Any): void {
 export function leaderboardLine(): string | null {
   const r = app.lastResults;
   if (!r || !platform.signedIn()) return null;
-  const solo = r.config.mode !== "hosted" && r.config.mode !== "lesson" && !r.outcome.localMultiplayer;
+  const solo = r.config.mode !== "hosted" && r.config.mode !== "lesson" && r.config.mode !== "editor" && !r.outcome.localMultiplayer;
   if (!solo) return null;
   const lb = app.lbResult;
   return !lb ? (app.lbPending ? SH("leaderboardPosting") : SH("leaderboardNotPosted")) : !lb.posted ? SH("leaderboardNotPosted") : lb.rank ? SH("leaderboardRank", { rank: lb.rank }) : SH("leaderboardPosted");
@@ -581,7 +813,13 @@ export function leaderboardLine(): string | null {
 export function retryLast(): void {
   const c = app.lastConfig;
   if (!c) { go("modes"); return; }
-  if (c.mode === "hosted") { exitToTitle("lobby"); return; }
+  if (c.mode === "hosted") {
+    const rated = app.hostedClient?.ratedMatch;
+    if (app.hostedClient?.correspondence) { showCorrespondence(); return; }
+    exitToTitle("lobby");
+    if (rated) showRatedLobby();
+    return;
+  }
   if (c.mode === "journey") { startSession({ ...c }); return; }
   startSession({ ...c, seed: (Math.random() * 0xffffffff) >>> 0 });
 }
@@ -641,6 +879,7 @@ function resumeFromPause(): void {
   audio.play("resume");
 }
 export async function leaveRound(): Promise<void> {
+  if (app.hostedClient?.eventKind) { showEventBoards(); return; }
   const ok = await confirmDialog({ title: T("Leave this round?"), body: T("The round will be saved locally unless it is finished."), confirmLabel: T("Leave") });
   if (ok) exitToTitle();
 }
@@ -699,6 +938,7 @@ export function objectiveTitle(config: Any, lesson: Any): string {
     case "challenge": return T("Challenge");
     case "hosted": return T("Hosted round");
     case "local": return T("Pass & Play");
+    case "editor": return T("Board editor");
     default: return T("Crown Draughts");
   }
 }

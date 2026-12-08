@@ -1,8 +1,6 @@
 # Learn: the first lesson, its reading step and its move on the semantic board, to complete.
 until 600 Crown Draughts
 frames 20
-click No thanks
-frames 5
 click =Learn the rules
 until 120 Learn the court
 frames 10
