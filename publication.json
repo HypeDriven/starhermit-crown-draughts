@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-08-17T16:43:24.000458+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-17T13:52:39.101255+00:00",
+    "coverArtUpdatedAt": "2026-12-18T15:35:15.949193+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-17T13:52:39.079816+00:00",
+      "deployedAt": "2026-12-18T15:35:15.882977+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.71.0",
+      "engineVersion": "1.72.0",
       "deployWarning": null
     },
     "description": "Capture rival pieces, chain jumps, and crown kings in draughts matches across several board formats.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-17T13:52:39.227Z",
-  "sourceCommit": "dd457d276abaa7acf21bfaf6be37e37ffe667055",
-  "bytesReceived": 5558366,
-  "archiveSha256": "6f0dacefff4cb87bcadc72225b74c8e99a226a1dc7e2b95b565877ccc6d01e8e",
+  "publishedAt": "2026-12-18T15:35:16.085Z",
+  "sourceCommit": "f19a8df4a7270e02cb91a93e546e13f0a6e880a6",
+  "bytesReceived": 5559068,
+  "archiveSha256": "c975cad73ff0bbfd89bf0e62dac7416ce2bcc56f7896d1c4234e66228a7bbef5",
   "indexSha256": "37effe12b99beddbc14bbec35f5ad5394f161e88626a1d1f0f8c61ea38ca9945",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 5558366,
+    "bytesReceived": 5559068,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.71.0",
+    "engineVersion": "1.72.0",
     "deployWarning": null
   },
   "liveVerification": {
